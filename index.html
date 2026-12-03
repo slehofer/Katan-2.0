@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hexhold</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar"></header>
+    <div id="players"></div>
+    <main id="main">
+      <aside id="left"></aside>
+      <section id="boardWrap">
+        <canvas id="board" aria-label="Game map"></canvas>
+        <div id="boardHint"></div>
+        <div id="diceTray">
+          <div class="dice"><div class="die" id="die0"></div><div class="die" id="die1"></div></div>
+          <button id="rollBtn" class="primary" data-act="roll">🎲 Roll dice</button>
+        </div>
+      </section>
+      <aside id="right"></aside>
+    </main>
+  </div>
+  <canvas id="ghost" class="hidden" width="120" height="120"></canvas>
+  <div id="overlay" class="hidden"></div>
+  <script src="game.js"></script>
+</body>
+</html>
