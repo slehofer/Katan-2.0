@@ -1,152 +1,189 @@
 'use strict';
-// Hexhold — panels, dialogs, drag & drop and input.
+// Hexhold — screen layout, dialogs, drag & drop and input.
+// The 3D map fills the window. Floating on top: the player strip (top), the dock
+// with the current player's hand, pieces and next action (bottom), a side drawer
+// (cards / log / costs) and a small card for the selected tile.
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ui = { modal: null, names: ['', '', '', ''], count: 3, rolling: false, selected: null, drag: null, discard: null, seenSteal: null, toastTimer: 0 };
+const ui = {
+  modal: null, names: ['', '', '', ''], count: 3, rolling: false, selected: null, drag: null, discard: null,
+  seenSteal: null, toastTimer: 0, drawer: null, winnerClosed: false, prevHand: null, seenGain: null,
+};
 const resIcon = r => RES_INFO[r].icon;
 const costHtml = c => RES.filter(r => c[r]).map(r => `<span class="cost">${c[r] > 1 ? c[r] : ''}${resIcon(r)}</span>`).join('');
+const isWide = () => window.innerWidth > 860;
 
-// ================================================================ panels
+// Cards must not be seen by the wrong player while the PC is being passed around.
+function secretTime() {
+  if (!S) return false;
+  const pend = S.pending, m = ui.modal;
+  return (S.phase === 'play' && S.awaitingHandoff) || (pend && pend.type === 'discard') || !!(m && m.confirming);
+}
+function canAct() { return S && S.phase === 'play' && S.rolled && !S.pending && !ui.rolling && !S.awaitingHandoff; }
+
+// ================================================================ top strip
 function renderTop() {
-  const top = $('topbar');
   const phase = !S ? '' : S.phase === 'setup' ? 'Setup' : S.phase === 'over' ? 'Game over' : 'Round ' + S.round;
-  top.innerHTML = `
-    <h1>⬢ Hexhold</h1>
-    <span class="round">${phase}</span>
-    ${S ? `<span class="bankInfo" title="Cards left in the bank">Bank: ${RES.map(r => `${resIcon(r)} ${S.bank[r]}`).join(' ')} · 📜 ${S.deck.length}</span>` : ''}
+  let chips = '';
+  if (S) {
+    const over = S.phase === 'over';
+    const gk = S.lastRoll && S.lastRoll.gains ? S.lastRoll.turn + ':' + S.lastRoll.sum : null;
+    const fresh = gk && gk !== ui.seenGain;
+    chips = S.players.map((p, i) => {
+      const vp = over ? totalVP(i) : publicVP(i), active = i === S.current && !over;
+      const g = S.lastRoll && S.lastRoll.gains && S.lastRoll.gains[i];
+      const tip = `${p.name}: ${vp} of ${WIN_VP} points shown · ${resTotal(p)} resource cards · ${p.dev.length} development cards · ${p.knights} knights played · longest road ${S.roadLens[i]}`;
+      return `<div class="chip ${active ? 'active' : ''}" style="--pc:${p.color}" title="${esc(tip)}">
+        <span class="dot"></span><span class="nm">${esc(p.name)}</span>
+        <span class="vp">${vp}</span>
+        <span class="mini">🂠 ${resTotal(p)} · 📜 ${p.dev.length}</span>
+        ${S.longest === i ? '<span title="Longest Road: +2 points">🛤</span>' : ''}
+        ${S.army === i ? '<span title="Largest Army: +2 points">⚔️</span>' : ''}
+        ${g ? `<span class="gain ${fresh ? 'fresh' : ''}">+${fmtRes(g)}</span>` : ''}
+      </div>`;
+    }).join('');
+    if (gk) ui.seenGain = gk;
+  }
+  $('topbar').innerHTML = `
+    <div class="brand">⬢ <span class="name">Hexhold</span><small>${phase}</small></div>
+    <div class="chips">${chips}</div>
     <div class="topBtns">
-      <button class="small" data-act="rules">Rules</button>
-      <button class="small" data-act="menu">New game</button>
+      ${S ? `<button class="iconBtn ${ui.drawer === 'log' ? 'primary' : ''}" data-act="drawer" data-tab="log" title="Game log">📖 <span class="lbl">Log</span></button>` : ''}
+      <button class="iconBtn" data-act="rules" title="Rules">? <span class="lbl">Rules</span></button>
+      <button class="iconBtn" data-act="menu" title="New game">☰ <span class="lbl">Menu</span></button>
     </div>`;
 }
 
-function renderPlayers() {
-  const el = $('players');
-  if (!S) { el.innerHTML = ''; return; }
-  const over = S.phase === 'over';
-  el.innerHTML = S.players.map((p, i) => {
-    const vp = over ? totalVP(i) : publicVP(i), active = i === S.current && !over;
-    const g = S.lastRoll && S.lastRoll.gains && S.lastRoll.gains[i];
-    return `<div class="pcard ${active ? 'active' : ''}" style="--pc:${p.color}">
-      <div class="pname"><span class="dot"></span><span class="nm">${esc(p.name)}</span>
-        ${S.longest === i ? '<span class="badge" title="Longest Road (+2 VP)">🛤 +2</span>' : ''}
-        ${S.army === i ? '<span class="badge" title="Largest Army (+2 VP)">⚔️ +2</span>' : ''}
-        <span class="pvp"><b>${vp}</b>/${WIN_VP}</span></div>
-      <div class="bar"><div style="width:${Math.min(100, vp / WIN_VP * 100)}%"></div></div>
-      <div class="pstats">
-        <span title="Resource cards in hand">🂠 ${resTotal(p)}</span>
-        <span title="Development cards in hand">📜 ${p.dev.length}</span>
-        <span title="Knights played">⚔️ ${p.knights}</span>
-        <span title="Longest road">🛤 ${S.roadLens[i]}</span>
-        ${g ? `<span class="gain">+${fmtRes(g)}</span>` : ''}
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function statusText() {
+// ================================================================ bottom dock
+function ctxHtml() {
   const pend = S.pending;
   if (S.phase === 'setup') {
     const second = S.setupStep >= S.players.length;
     return S.setupPiece === 'village'
-      ? `Place your ${second ? 'second' : 'first'} <b>Village</b> on a free corner. No village may stand next to another one.${second ? ' You collect 1 card from every tile around it.' : ''}`
-      : 'Now place a <b>Road</b> on a side touching that Village.';
+      ? `<div class="ctxText">Place your ${second ? 'second' : 'first'} <b>Village</b> on a glowing corner.<small>${second ? 'It collects 1 card from every tile it touches.' : 'Villages can never stand right next to each other.'}</small></div>`
+      : `<div class="ctxText">Now place a <b>Road</b> on a side touching that Village.</div>`;
   }
-  if (pend && pend.type === 'bandit') return 'Move the <b>Bandit</b>: drag it onto another tile, or click a glowing tile.';
-  if (pend && pend.type === 'roads') return `Road Building: place <b>${pend.left}</b> more free road${pend.left > 1 ? 's' : ''}.`;
-  if (pend && pend.type === 'steal') return 'Choose who to steal from.';
-  if (pend && pend.type === 'discard') return 'Waiting for players to return cards…';
-  if (!S.rolled) return 'Roll the dice. You may play a Knight first.';
-  return 'Build, trade or buy cards — then end your turn.';
+  if (pend && pend.type === 'bandit') {
+    return `<div class="row" style="align-items:center"><div class="piece ready" data-piece="bandit" title="Drag the Bandit to a new tile">
+        <img draggable="false" src="${Board3D.iconFor('bandit')}" alt=""><div class="nm">Bandit</div></div>
+      <div class="ctxText">Move the <b>Bandit</b> to another tile.<small>Drag it, or click a glowing tile.</small></div></div>`;
+  }
+  if (pend && pend.type === 'roads') return `<div class="ctxText">Road Building: place <b>${pend.left}</b> free road${pend.left > 1 ? 's' : ''}.<small>Drag the Road onto a glowing side.</small></div>`;
+  if (pend) return `<div class="ctxText">Waiting…</div>`;
+  if (ui.rolling) return `<button class="bigBtn" disabled>🎲 Rolling…</button>`;
+  if (!S.rolled) return `<button class="bigBtn primary pulse" data-act="roll" title="Space">🎲 Roll dice</button>
+    <div class="ctxText"><small>You may play a Knight first.</small></div>`;
+  return `<button class="bigBtn primary" data-act="endTurn">End turn ➜</button>
+    <div class="ctxText"><small>Build, trade or buy cards first.</small></div>`;
 }
 
-function renderLeft() {
-  const el = $('left');
-  if (!S) { el.innerHTML = ''; return; }
-  if (S.phase === 'over') {
-    const w = S.players[S.winner];
-    el.innerHTML = `<div class="card"><div class="winner" style="--pc:${w.color}">🏆 ${esc(w.name)} wins!</div>
-      <p class="hint" style="text-align:center">${totalVP(S.winner)} victory points in ${S.round} rounds.</p>
-      <button class="primary" style="width:100%" data-act="menu">Play again</button></div>`;
-    return;
-  }
+function renderDock() {
+  const dock = $('dock');
+  if (!S || S.phase === 'over' || secretTime()) { dock.classList.add('hidden'); ui.prevHand = null; return; }
   const p = cur(), hid = hiddenVP(S.current);
-  const kinds = S.pending && S.pending.type === 'bandit' ? ['bandit', ...PIECE_ORDER] : PIECE_ORDER;
-  const tray = kinds.map(k => {
+  // which resource counts went up since the last look at this player's hand
+  const prev = ui.prevHand && ui.prevHand.who === S.current ? ui.prevHand.res : null;
+  ui.prevHand = { who: S.current, res: { ...p.res } };
+  const hand = RES.map(r => `<div class="rcard r-${r} ${p.res[r] ? '' : 'zero'} ${prev && p.res[r] > prev[r] ? 'up' : ''}" title="${RES_INFO[r].name}: ${p.res[r]}">
+      <span class="ic">${resIcon(r)}</span><span class="lbl">${RES_INFO[r].name}</span><span class="n">${p.res[r]}</span></div>`).join('');
+
+  const pend = S.pending;
+  const readyKind = S.phase === 'setup' ? S.setupPiece : pend && pend.type === 'roads' ? 'road' : null;
+  const pieces = PIECE_ORDER.map(k => {
     const st = pieceState(k);
-    if (k === 'bandit') {
-      return `<div class="piece bandit" data-piece="bandit">
-        <img class="picon" draggable="false" src="${Board3D.iconFor('bandit')}" alt="">
-        <div class="pinfo"><div class="ptitle">Bandit</div><div class="pleft">Drag it to a new tile</div></div></div>`;
-    }
-    const free = S.phase === 'setup' || (S.pending && S.pending.type === 'roads' && k === 'road');
-    return `<div class="piece ${st.ok ? '' : 'disabled'}" data-piece="${k}" title="${esc(st.reason)}">
-      <img class="picon" draggable="false" src="${Board3D.iconFor(k, p.color)}" alt="">
-      <div class="pinfo"><div class="ptitle">${PIECES[k].name}${PIECES[k].vp ? ` <span class="vpTag">${PIECES[k].vp} VP</span>` : ''}</div>
-        <div class="pcost">${free ? 'free' : costHtml(COSTS[k])}</div>
-        <div class="pleft">${p.supply[k]} left${!st.ok && st.reason ? ` · ${esc(st.reason)}` : ''}</div></div>
+    const free = S.phase === 'setup' || (pend && pend.type === 'roads' && k === 'road');
+    const tip = st.ok ? `${PIECES[k].name}: drag it onto the map` : st.reason;
+    return `<div class="piece ${st.ok ? '' : 'disabled'} ${st.ok && readyKind === k ? 'ready' : ''}" data-piece="${k}" data-reason="${esc(st.reason || '')}" title="${esc(tip)}">
+      <span class="left">${p.supply[k]}</span>
+      <img draggable="false" src="${Board3D.iconFor(k, p.color)}" alt="">
+      <div class="nm">${PIECES[k].name}</div>
+      <div class="cost">${free ? 'free' : costHtml(COSTS[k])}</div>
     </div>`;
   }).join('');
-  // development cards, grouped by type
-  const groups = {};
-  p.dev.forEach(c => { (groups[c.type] = groups[c.type] || []).push(c); });
-  const devList = Object.keys(DEV).filter(t => groups[t]).map(t => {
-    const cards = groups[t], playable = cards.find(c => !devBlock(c));
-    const block = playable ? '' : devBlock(cards[0]);
-    return `<div class="devcard"><div><b>${DEV[t].name}</b>${cards.length > 1 ? ` ×${cards.length}` : ''}<div class="devtext">${esc(DEV[t].text)}</div></div>
-      ${t === 'vp' ? '<span class="pleft">+1 VP</span>' : `<button class="small ${playable ? 'primary' : ''}" data-act="playDev" data-type="${t}" ${playable ? '' : `disabled title="${esc(block)}"`}>Play</button>`}</div>`;
-  }).join('');
-  el.innerHTML = `
-    <div class="card"><div class="who" style="--pc:${p.color}"><span class="dot"></span>${esc(p.name)}
-        <span class="myvp">${totalVP(S.current)} VP${hid ? ` <small>(${hid} hidden)</small>` : ''}</span></div>
-      <p class="hint">${statusText()}</p>
-      <div class="resRow">${RES.map(r => `<div class="res"><div class="ic">${resIcon(r)}</div><div class="n">${p.res[r]}</div><div class="lbl">${RES_INFO[r].name}</div></div>`).join('')}</div>
-    </div>
-    <div class="card"><h3>Your pieces</h3>
-      <p class="hint">Drag a piece onto a glowing spot on the map, or click it and then click the map.</p>
-      <div class="tray">${tray}</div>
-    </div>
-    ${S.phase === 'play' ? `<div class="card"><h3>Development cards</h3>
-      <button style="width:100%" data-act="buyDev" ${canBuyDev() ? '' : 'disabled'}>Buy a card ${costHtml(COSTS.dev)}</button>
-      <div class="devlist">${devList || '<p class="hint">No cards yet.</p>'}</div></div>` : ''}`;
-}
 
-function renderRight() {
-  const el = $('right');
-  if (!S) { el.innerHTML = ''; return; }
-  const logHtml = `<div class="card grow"><h3>Chronicle</h3><div class="log">${S.log.map(l => `<div>${esc(l)}</div>`).join('')}</div></div>`;
-  const costs = `<div class="card"><h3>Building costs</h3>
-    <div class="costs">
-      <div>Road</div><div>${costHtml(COSTS.road)}</div>
-      <div>Village <span class="vpTag">1</span></div><div>${costHtml(COSTS.village)}</div>
-      <div>Town <span class="vpTag">2</span></div><div>${costHtml(COSTS.town)}</div>
-      <div>Dev. card</div><div>${costHtml(COSTS.dev)}</div>
-    </div></div>`;
-  let actions = '';
+  let tools = '';
   if (S.phase === 'play') {
-    const ready = S.rolled && !S.pending && !ui.rolling && !S.awaitingHandoff;
+    const ready = canAct();
     const best = Math.min(...RES.map(r => rateFor(S.current, r)));
-    actions = `<div class="card"><h3>Actions</h3>
-      <div class="btnGrid">
-        <button data-act="openTrade" ${ready ? '' : 'disabled'}>🤝 Trade with player</button>
-        <button data-act="openBank" ${ready ? '' : 'disabled'}>⚓ Trade with bank (${best}:1)</button>
-        <button class="primary wide" data-act="endTurn" ${ready ? '' : 'disabled'}>End turn ➜</button>
+    tools = `<div class="divider"></div>
+      <div class="sec"><div class="secLbl minor">Actions</div><div class="tools">
+        <button data-act="drawer" data-tab="cards" class="${ui.drawer === 'cards' ? 'primary' : ''}" title="Development cards">📜 <span class="lbl">Cards</span><span class="count">${p.dev.length}</span></button>
+        <button data-act="openTrade" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with another player' : 'Roll the dice first'}">🤝 <span class="lbl">Trade</span></button>
+        <button data-act="openBank" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with the bank' : 'Roll the dice first'}">⚓ <span class="lbl">Bank</span><span class="count">${best}:1</span></button>
       </div></div>`;
   }
-  el.innerHTML = actions + selectedCard() + costs + logHtml;
+
+  dock.innerHTML = `
+    <div class="sec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${esc(p.name)}</b> · ${totalVP(S.current)} points${hid ? ` (${hid} secret)` : ''}</div>
+      <div class="row">${hand}</div></div>
+    <div class="divider"></div>
+    <div class="sec"><div class="secLbl minor">Build</div><div class="row">${pieces}</div></div>
+    ${tools}
+    <div class="divider"></div>
+    <div class="ctx">${ctxHtml()}</div>`;
+  dock.classList.remove('hidden');
 }
 
-function selectedCard() {
-  let body = '<p class="hint">Click a tile to inspect it. Drag the map to turn it, scroll to zoom.</p>';
-  if (ui.selected !== null) {
-    const h = GEO.hexes[ui.selected], t = S.tiles[h.id], T = TERRAIN[t.terrain];
-    const owners = h.verts.map(buildingAt).filter(Boolean);
-    body = `<b>${T.name}</b>${t.num ? ` · number <b>${t.num}</b> <span class="hint">(${pips(t.num)}/36 chance per roll)</span>` : ''}
-      <div class="hint">${T.res ? `Produces ${resIcon(T.res)} ${RES_INFO[T.res].name}.` : 'Produces nothing.'}${S.bandit === h.id ? ' <b>The Bandit is here: it produces nothing.</b>' : ''}</div>
-      ${owners.length ? `<div class="hint">${owners.map(b => `<span class="dot" style="--pc:${S.players[b.owner].color}"></span> ${esc(S.players[b.owner].name)}'s ${PIECES[b.kind].name}`).join('<br>')}</div>` : ''}`;
+// ================================================================ side drawer
+function renderDrawer() {
+  const dr = $('drawer');
+  const open = S && ui.drawer && !secretTime() && !(ui.drawer === 'cards' && S.phase === 'over');
+  document.body.classList.toggle('drawerOpen', !!open);
+  if (!open) { dr.classList.add('hidden'); return; }
+  const tabs = [['cards', '📜 Cards'], ['log', '📖 Log'], ['info', '🏗 Costs']].filter(t => t[0] !== 'cards' || S.phase !== 'over');
+  let body = '';
+  if (ui.drawer === 'cards') {
+    const p = cur(), hid = hiddenVP(S.current);
+    const groups = {};
+    p.dev.forEach(c => { (groups[c.type] = groups[c.type] || []).push(c); });
+    const list = Object.keys(DEV).filter(t => groups[t]).map(t => {
+      const cards = groups[t], playable = cards.find(c => !devBlock(c));
+      const block = playable ? '' : devBlock(cards[0]);
+      return `<div class="devcard"><div><b>${DEV[t].name}</b>${cards.length > 1 ? ` ×${cards.length}` : ''}<div class="devtext">${esc(DEV[t].text)}</div></div>
+        ${t === 'vp' ? '<span class="vpTag">+1 VP</span>' : `<button class="small ${playable ? 'primary' : ''}" data-act="playDev" data-type="${t}" ${playable ? '' : `disabled title="${esc(block)}"`}>Play</button>`}</div>`;
+    }).join('');
+    body = `<div class="box"><h4>${esc(p.name)}'s score</h4><b style="font-size:20px">${totalVP(S.current)}</b> / ${WIN_VP} points
+        ${hid ? `<div class="hint">${hid} of them come from secret Victory Point cards that only you can see.</div>` : ''}</div>
+      <div class="box"><h4>Development cards</h4>
+        ${S.phase === 'play'
+          ? `<button style="width:100%" data-act="buyDev" ${canBuyDev() ? '' : 'disabled'}>Buy a card ${costHtml(COSTS.dev)}</button>
+             <p class="hint">${S.deck.length} left in the deck. Play one per turn, never on the turn you bought it.</p>`
+          : '<p class="hint">You can buy cards once setup is over.</p>'}
+        <div style="display:flex;flex-direction:column;gap:6px">${list || '<p class="hint">No cards yet.</p>'}</div></div>`;
+  } else if (ui.drawer === 'log') {
+    body = `<div class="box log">${S.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
+  } else {
+    const me = S.phase === 'over' ? null : S.current;
+    body = `<div class="box"><h4>Building costs</h4><div class="costs">
+        <div>Road</div><div>${costHtml(COSTS.road)}</div>
+        <div>Village <span class="vpTag">1 VP</span></div><div>${costHtml(COSTS.village)}</div>
+        <div>Town <span class="vpTag">2 VP</span></div><div>${costHtml(COSTS.town)}</div>
+        <div>Dev. card</div><div>${costHtml(COSTS.dev)}</div></div></div>
+      <div class="box"><h4>Bank</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${S.bank[r]} left</div>`).join('')}
+        <div>📜 Cards</div><div>${S.deck.length} left</div></div></div>
+      ${me !== null ? `<div class="box"><h4>${esc(cur().name)}'s trade rates</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${rateFor(me, r)} : 1</div>`).join('')}</div>
+        <p class="hint">4:1 normally. A Village or Town on a harbour lowers it to 3:1, or 2:1 for that harbour's resource.</p></div>` : ''}
+      <div class="box"><h4>Special cards</h4><p class="hint" style="margin:0">🛤 Longest Road: ${S.longest !== null && S.longest !== undefined ? esc(S.players[S.longest].name) : 'nobody yet'} (needs ${ROAD_MIN}+)<br>
+        ⚔️ Largest Army: ${S.army !== null && S.army !== undefined ? esc(S.players[S.army].name) : 'nobody yet'} (needs ${ARMY_MIN}+ knights)</p></div>`;
   }
-  return `<div class="card"><h3>Selected tile</h3>${body}</div>`;
+  dr.innerHTML = `<div class="drawerHead">${tabs.map(([k, l]) => `<button class="tab ${ui.drawer === k ? 'on' : ''}" data-act="drawer" data-tab="${k}">${l}</button>`).join('')}
+      <button class="small" data-act="closeDrawer" title="Close">✕</button></div>
+    <div class="drawerBody">${body}</div>`;
+  dr.classList.remove('hidden');
+}
+
+// ================================================================ floating bits
+function renderTileCard() {
+  const el = $('tileCard');
+  if (!S || ui.selected === null) { el.classList.add('hidden'); return; }
+  const h = GEO.hexes[ui.selected], t = S.tiles[h.id], T = TERRAIN[t.terrain];
+  const owners = h.verts.map(buildingAt).filter(Boolean);
+  el.innerHTML = `<button class="small x" data-act="closeTile" title="Close">✕</button>
+    <b>${T.name}</b>${t.num ? ` · <b>${t.num}</b> <span class="hint">(${pips(t.num)}/36 per roll)</span>` : ''}
+    <div class="hint">${T.res ? `Produces ${resIcon(T.res)} ${RES_INFO[T.res].name}.` : 'Produces nothing.'}${S.bandit === h.id ? ' <b>The Bandit is here: no production.</b>' : ''}</div>
+    ${owners.length ? `<div class="hint">${owners.map(b => `<span class="dot" style="--pc:${S.players[b.owner].color}"></span> ${esc(S.players[b.owner].name)}'s ${PIECES[b.kind].name}`).join('<br>')}</div>` : ''}`;
+  el.classList.remove('hidden');
 }
 
 function renderHint() {
@@ -158,7 +195,7 @@ function renderHint() {
     else if (S.phase === 'setup') txt = `${who} — place a <b>${S.setupPiece === 'village' ? 'Village on a corner' : 'Road beside it'}</b>`;
     else if (S.pending && S.pending.type === 'bandit') txt = `${who} — move the <b>Bandit</b> to another tile`;
     else if (S.pending && S.pending.type === 'roads') txt = `${who} — place ${S.pending.left} free road${S.pending.left > 1 ? 's' : ''}`;
-    else if (!S.rolled && !ui.rolling) txt = `${who} — roll the dice`;
+    else if (!S.rolled && !ui.rolling) txt = `${who}'s turn — roll the dice`;
   }
   el.innerHTML = txt;
   el.classList.toggle('hidden', !txt);
@@ -167,17 +204,31 @@ function renderHint() {
 function renderDice() {
   const show = S && S.phase === 'play';
   $('diceTray').classList.toggle('hidden', !show);
-  $('diceCtl').classList.toggle('hidden', !show);
-  if (!show) return;
-  const canRoll = !S.awaitingHandoff && !S.rolled && !S.pending && !ui.rolling && !ui.modal;
-  $('rollBtn').classList.toggle('hidden', !canRoll);
   const res = $('rollResult');
-  if (S.rolled && !ui.rolling) {
+  if (show && S.rolled && !ui.rolling) {
     const sum = S.dice[0] + S.dice[1];
     res.innerHTML = `Rolled <b class="${sum === 7 ? 'seven' : ''}">${sum}</b>`;
     res.classList.remove('hidden');
   } else res.classList.add('hidden');
-  if (!ui.rolling) Board3D.showDice(S.dice);
+  if (show && !ui.rolling) Board3D.showDice(S.dice);
+}
+
+// Tell the 3D view how much of the window the floating panels cover, so the
+// board is framed in the free space between them.
+function layout() {
+  const rs = document.documentElement.style;
+  const top = $('topbar').getBoundingClientRect();
+  const dock = $('dock');
+  const dockH = dock.classList.contains('hidden') ? 0 : dock.offsetHeight;
+  rs.setProperty('--top-h', Math.round(top.height) + 'px');
+  rs.setProperty('--dock-h', dockH + 'px');
+  const drawerOpen = !$('drawer').classList.contains('hidden');
+  Board3D.setInsets({
+    top: top.bottom + 40,                       // room for the hint line below the strip
+    bottom: dockH ? dockH + 20 : 10,
+    left: 0,
+    right: drawerOpen && isWide() ? 360 : 0,
+  });
 }
 
 // ================================================================ dialogs
@@ -246,6 +297,15 @@ function renderOverlay() {
       </div></div>`;
   } else if (m === 'rules') {
     html = `<div class="modal wide">${rulesHtml()}</div>`;
+  } else if (S.phase === 'over' && !m && !ui.winnerClosed) {
+    const w = S.players[S.winner];
+    const table = S.players.map((p, i) => ({ p, i, vp: totalVP(i) })).sort((a, b) => b.vp - a.vp)
+      .map(o => `<div class="row" style="margin:4px 0"><span class="dot" style="--pc:${o.p.color}"></span><b style="flex:1;text-align:left">${esc(o.p.name)}</b>${o.vp} points${hiddenVP(o.i) ? ` <span class="hint">(${hiddenVP(o.i)} secret)</span>` : ''}</div>`).join('');
+    html = `<div class="modal handoff" style="--pc:${w.color}">
+      <div class="round">Game over after ${S.round} rounds</div>
+      <div class="winner">🏆 ${esc(w.name)} wins!</div>
+      <div style="max-width:320px;margin:14px auto">${table}</div>
+      <div class="footer" style="justify-content:center"><button data-act="closeWinner">Look at the board</button><button class="primary" data-act="menu">Play again</button></div></div>`;
   } else if (S.phase === 'play' && S.awaitingHandoff) {
     const p = cur();
     html = `<div class="modal handoff" style="--pc:${p.color}">
@@ -354,7 +414,9 @@ function renderBoard() {
 }
 
 function render() {
-  renderTop(); renderPlayers(); renderLeft(); renderRight(); renderOverlay(); renderHint(); renderDice(); renderBoard();
+  renderTop(); renderDock(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
+  layout();
+  renderBoard();
   if (S && S.lastSteal && S.lastSteal !== ui.seenSteal) {
     ui.seenSteal = S.lastSteal;
     const st = S.lastSteal;
@@ -380,10 +442,14 @@ function endDrag() {
   document.body.classList.remove('dragging');
   renderHint(); renderBoard();
 }
+function overPanel(e) {
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  return !!(el && el.closest('#dock, #topbar, #drawer, #tileCard, #viewBtns'));
+}
 function updateHover(e) {
   const rect = $('board').getBoundingClientRect();
   const x = e.clientX - rect.left, y = e.clientY - rect.top;
-  const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+  const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height && !overPanel(e);
   const best = inside ? Board3D.nearest(x, y, ui.drag.targets, true) : null;
   ui.drag.hover = best;
   ui.drag.overBoard = inside;
@@ -401,7 +467,8 @@ document.addEventListener('pointerdown', e => {
   const pc = e.target.closest('.piece');
   if (!pc) return;
   e.preventDefault();
-  if (pc.classList.contains('disabled') || ui.modal || !S) return;
+  if (ui.modal || !S) return;
+  if (pc.classList.contains('disabled')) { if (pc.dataset.reason) toast(esc(pc.dataset.reason)); return; }
   if (ui.drag && ui.drag.kind === pc.dataset.piece) { endDrag(); return; }
   startDrag(pc.dataset.piece, e);
 });
@@ -434,7 +501,7 @@ Board3D.onClick = (x, y) => {
   }
   const h = Board3D.hexAt(x, y);
   ui.selected = h === null || h === ui.selected ? null : h;
-  renderRight(); renderBoard();
+  renderTileCard(); renderBoard();
 };
 
 // ================================================================ input
@@ -462,19 +529,23 @@ const ACTIONS = {
   start: () => {
     const names = [];
     for (let i = 0; i < ui.count; i++) names.push(ui.names[i].trim() || `Player ${i + 1}`);
-    ui.modal = null; ui.selected = null; ui.discard = null;
+    ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null;
     newGame(names);
     Board3D.resetView();
   },
   continue: () => { S = loadSave(); applyHarbors(); ui.modal = null; ui.seenSteal = S.lastSteal; render(); },
   beginTurn: () => beginTurn(),
   roll,
-  endTurn: () => { ui.selected = null; endTurn(); },
+  endTurn: () => { ui.selected = null; if (ui.drawer === 'cards') ui.drawer = null; endTurn(); },
+  drawer: d => { ui.drawer = ui.drawer === d.tab ? null : d.tab; render(); },
+  closeDrawer: () => { ui.drawer = null; render(); },
+  closeTile: () => { ui.selected = null; renderTileCard(); renderBoard(); },
+  closeWinner: () => { ui.winnerClosed = true; render(); },
   buyDev: () => { const t = buyDev(); if (t) toast(`You drew a <b>${DEV[t].name}</b> card.${t === 'vp' ? ' It counts toward your score right away.' : ' You can play it from your next turn.'}`); },
   playDev: d => {
     if (d.type === 'harvest') { ui.modal = { type: 'harvest', a: 'grain', b: 'ore' }; render(); }
     else if (d.type === 'monopoly') { ui.modal = { type: 'monopoly' }; render(); }
-    else playDev(d.type);
+    else { if (d.type === 'knight' || d.type === 'roads') ui.drawer = null; playDev(d.type); }
   },
   doHarvest: () => { const { a, b } = ui.modal; ui.modal = null; playDev('harvest', { a, b }); },
   doMonopoly: d => { ui.modal = null; playDev('monopoly', { res: d.res }); },
@@ -525,7 +596,9 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (ui.drag) { endDrag(); return; }
-    if (ui.modal && S && !(S.phase === 'play' && S.awaitingHandoff)) ACTIONS.closeModal();
+    if (ui.modal && S && !(S.phase === 'play' && S.awaitingHandoff)) { ACTIONS.closeModal(); return; }
+    if (ui.drawer) { ACTIONS.closeDrawer(); return; }
+    if (ui.selected !== null) ACTIONS.closeTile();
   }
   if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON') { e.preventDefault(); roll(); }
 });
@@ -535,5 +608,6 @@ if (!Board3D.init($('board'), $('diceTray'))) {
   $('boardWrap').insertAdjacentHTML('beforeend', '<div class="nogl">The 3D map needs WebGL and an internet connection the first time it loads. Please try a current version of Chrome, Edge, Firefox or Safari.</div>');
 }
 new ResizeObserver(() => Board3D.resize()).observe($('boardWrap'));
+window.addEventListener('resize', () => layout());
 Board3D.resize();
 render();

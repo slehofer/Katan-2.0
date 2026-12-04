@@ -2,37 +2,36 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Hexhold</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="app">
-    <header id="topbar"></header>
-    <div id="players"></div>
-    <main id="main">
-      <aside id="left"></aside>
-      <section id="boardWrap">
-        <canvas id="board" aria-label="Game map"></canvas>
-        <div id="vignette"></div>
-        <div id="boardHint" class="hidden"></div>
-        <div id="diceTray" class="hidden"></div>
-        <div id="diceCtl" class="hidden">
-          <button id="rollBtn" class="primary" data-act="roll">🎲 Roll dice</button>
-          <div id="rollResult" class="hidden"></div>
-        </div>
-        <div id="viewBtns">
-          <button class="small" data-act="zoomIn" title="Zoom in">＋</button>
-          <button class="small" data-act="zoomOut" title="Zoom out">－</button>
-          <button class="small" data-act="resetView" title="Show the whole board">⟲ Whole board</button>
-        </div>
-        <div id="toast" class="hidden"></div>
-      </section>
-      <aside id="right"></aside>
-    </main>
+  <!-- the 3D map fills the whole window; everything else floats above it -->
+  <section id="boardWrap">
+    <canvas id="board" aria-label="Game map"></canvas>
+    <div id="vignette"></div>
+  </section>
+
+  <header id="topbar" class="glass"></header>
+  <div id="boardHint" class="hidden"></div>
+  <div id="tileCard" class="glass hidden"></div>
+
+  <div id="diceTray" class="hidden"></div>
+  <div id="rollResult" class="hidden"></div>
+  <div id="viewBtns">
+    <button class="iconBtn" data-act="zoomIn" title="Zoom in">＋</button>
+    <button class="iconBtn" data-act="zoomOut" title="Zoom out">－</button>
+    <button class="iconBtn" data-act="resetView" title="Show the whole board">⟲</button>
   </div>
+
+  <footer id="dock" class="glass hidden"></footer>
+  <aside id="drawer" class="glass hidden"></aside>
+  <div id="toast" class="hidden"></div>
+
   <img id="ghost" class="hidden" alt="">
   <div id="overlay" class="hidden"></div>
+
   <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
   <script src="rules.js"></script>
   <script src="board3d.js"></script>

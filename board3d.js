@@ -651,16 +651,20 @@ const Board3D = (() => {
       const a = i * Math.PI / 3;
       for (const y of [0.26, -0.32]) pts.push(new THREE.Vector3(FRAME_OUT * Math.cos(a), y, FRAME_OUT * Math.sin(a)));
     }
+    // the free part of the screen, between the floating panels, in -1..1 screen units
+    const m = 0.03;
+    const xMin = -1 + 2 * insets.left / W + m, xMax = 1 - 2 * insets.right / W - m;
+    const yMin = -1 + 2 * insets.bottom / H + m, yMax = 1 - 2 * insets.top / H - m;
     const keepZoom = view.zoom;
     view.zoom = 1;
-    let lo = 2, hi = 120;
+    let lo = 2, hi = 160;
     for (let k = 0; k < 32; k++) {
       view.dist = (lo + hi) / 2;
       updateCamera();
       camera.updateMatrixWorld();
       const fits = pts.every(p => {
         const q = p.clone().project(camera);
-        return q.z < 1 && Math.abs(q.x) <= 0.95 && q.y <= 0.84 && q.y >= -0.95;
+        return q.z < 1 && q.x >= xMin && q.x <= xMax && q.y >= yMin && q.y <= yMax;
       });
       if (fits) hi = view.dist; else lo = view.dist;
     }
@@ -673,13 +677,34 @@ const Board3D = (() => {
     const d = view.dist * view.zoom, L = view.look;
     camera.position.set(L.x + d * Math.sin(view.phi) * Math.sin(view.theta), L.y + d * Math.cos(view.phi), L.z + d * Math.sin(view.phi) * Math.cos(view.theta));
     camera.lookAt(L);
+    // the fog hides the far end of the table; keep it behind the board however far the camera is
+    if (scene.fog) { scene.fog.near = d + 4; scene.fog.far = d + 33; }
+  }
+  // Space taken by panels floating over the map (CSS pixels). The board is centred in what is left.
+  const wanted = { top: 0, bottom: 0, left: 0, right: 0 };   // as the page asked
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };   // as used, after keeping room for the board
+  function setInsets(o) {
+    let changed = false;
+    for (const k of ['top', 'bottom', 'left', 'right']) {
+      const v = Math.max(0, Math.round(o[k] || 0));
+      if (v !== wanted[k]) { wanted[k] = v; changed = true; }
+    }
+    if (changed) resize();
   }
   function resize() {
     if (!api.ok) return;
     const r = canvas.parentElement.getBoundingClientRect();
     W = Math.max(1, r.width); H = Math.max(1, r.height);
     renderer.setSize(W, H, false);
-    camera.aspect = W / H; camera.updateProjectionMatrix();
+    // keep at least 40% of the screen free, even when panels are large on a small screen
+    const shrinkY = Math.min(1, (H * 0.6) / Math.max(1, wanted.top + wanted.bottom));
+    const shrinkX = Math.min(1, (W * 0.6) / Math.max(1, wanted.left + wanted.right));
+    insets.top = wanted.top * shrinkY; insets.bottom = wanted.bottom * shrinkY;
+    insets.left = wanted.left * shrinkX; insets.right = wanted.right * shrinkX;
+    camera.aspect = W / H;
+    // shift the picture so the board's centre sits in the middle of the free area
+    camera.setViewOffset(W, H, (insets.right - insets.left) / 2, (insets.bottom - insets.top) / 2, W, H);
+    camera.updateProjectionMatrix();
     view.dist = fitDist();
     updateCamera();
   }
@@ -799,7 +824,7 @@ const Board3D = (() => {
     renderer.setViewport(0, 0, W, H);
     renderer.clear();
     renderer.render(scene, camera);
-    if (trayEl && trayEl.offsetParent) {
+    if (trayEl && trayEl.getClientRects().length) {   // shown (offsetParent is null for fixed elements)
       const cr = canvas.getBoundingClientRect(), tr = trayEl.getBoundingClientRect();
       const x = tr.left - cr.left, w = tr.width, h = tr.height, y = cr.bottom - tr.bottom;
       diceCam.aspect = w / h; diceCam.updateProjectionMatrix();
@@ -811,5 +836,5 @@ const Board3D = (() => {
     }
   }
 
-  return Object.assign(api, { init, build, syncPieces, setMarks, flash, roll, showDice, resize, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
+  return Object.assign(api, { init, build, syncPieces, setMarks, flash, roll, showDice, resize, setInsets, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
 })();

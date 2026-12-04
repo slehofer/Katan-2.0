@@ -49,4 +49,4 @@ The game saves itself in the browser, so you can close it and pick up again with
 - `style.css`: styling
 - `rules.js`: the board layout, the rules and the game state
 - `board3d.js`: the 3D table, island, pieces and dice (three.js)
-- `ui.js`: panels, dialogs, drag and drop, and input
+- `ui.js`: screen layout (player strip, bottom dock, side drawer, tile card), dialogs, drag and drop, and input
