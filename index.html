@@ -14,17 +14,24 @@
       <aside id="left"></aside>
       <section id="boardWrap">
         <canvas id="board" aria-label="Game map"></canvas>
-        <div id="boardHint"></div>
-        <div id="diceTray">
-          <div class="dice"><div class="die" id="die0"></div><div class="die" id="die1"></div></div>
+        <div id="vignette"></div>
+        <div id="boardHint" class="hidden"></div>
+        <div id="diceTray" class="hidden"></div>
+        <div id="diceCtl" class="hidden">
           <button id="rollBtn" class="primary" data-act="roll">🎲 Roll dice</button>
+          <div id="rollResult" class="hidden"></div>
         </div>
+        <button id="viewBtn" class="small" data-act="resetView" title="Reset the camera">⟲ Reset view</button>
+        <div id="toast" class="hidden"></div>
       </section>
       <aside id="right"></aside>
     </main>
   </div>
-  <canvas id="ghost" class="hidden" width="120" height="120"></canvas>
+  <img id="ghost" class="hidden" alt="">
   <div id="overlay" class="hidden"></div>
-  <script src="game.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+  <script src="rules.js"></script>
+  <script src="board3d.js"></script>
+  <script src="ui.js"></script>
 </body>
 </html>
