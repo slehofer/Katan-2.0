@@ -14,12 +14,6 @@ const resIcon = r => RES_INFO[r].icon;
 const costHtml = c => RES.filter(r => c[r]).map(r => `<span class="cost">${c[r] > 1 ? c[r] : ''}${resIcon(r)}</span>`).join('');
 const isWide = () => window.innerWidth > 860;
 
-// Cards must not be seen by the wrong player while the PC is being passed around.
-function secretTime() {
-  if (!S) return false;
-  const pend = S.pending, m = ui.modal;
-  return (S.phase === 'play' && S.awaitingHandoff) || (pend && pend.type === 'discard') || !!(m && m.confirming);
-}
 function canAct() { return S && S.phase === 'play' && S.rolled && !S.pending && !ui.rolling && !S.awaitingHandoff; }
 
 // ================================================================ top strip
@@ -38,8 +32,8 @@ function renderTop() {
         <span class="dot"></span><span class="nm">${esc(p.name)}</span>
         <span class="vp">${vp}</span>
         <span class="mini">🂠 ${resTotal(p)} · 📜 ${p.dev.length}</span>
-        ${S.longest === i ? '<span title="Longest Road: +2 points">🛤</span>' : ''}
-        ${S.army === i ? '<span title="Largest Army: +2 points">⚔️</span>' : ''}
+        ${S.longest === i ? '<span class="badge" title="Longest Road: +2 points">🛤</span>' : ''}
+        ${S.army === i ? '<span class="badge" title="Largest Army: +2 points">⚔️</span>' : ''}
         ${g ? `<span class="gain ${fresh ? 'fresh' : ''}">+${fmtRes(g)}</span>` : ''}
       </div>`;
     }).join('');
@@ -78,9 +72,50 @@ function ctxHtml() {
     <div class="ctxText"><small>Build, trade or buy cards first.</small></div>`;
 }
 
+// ================================================================ building costs, always on screen
+// One row per thing you can build: its cost as resource tokens (lit = you hold that card),
+// and whether the current player can pay for it right now.
+
+// Is there anywhere on the map this piece could go right now (cards and dice aside)?
+function hasSpot(kind) {
+  const i = S.current;
+  if (kind === 'road') return GEO.edges.some(e => roadOK(e.id, i));
+  if (kind === 'village') return GEO.verts.some(v => villageOK(v.id, i));
+  return GEO.verts.some(v => { const b = buildingAt(v.id); return b && b.owner === i && b.kind === 'village'; });
+}
+function costRows(p) {
+  const items = [['road', 'Road', 0], ['village', 'Village', 1], ['town', 'Town', 2], ['dev', 'Dev. card', 0]];
+  return items.map(([k, name, vp]) => {
+    const cost = COSTS[k], need = RES.filter(r => cost[r]);
+    const afford = Math.min(...need.map(r => Math.floor(p.res[r] / cost[r])));
+    const left = k === 'dev' ? S.deck.length : p.supply[k];
+    const can = Math.min(afford, left);
+    const toks = need.map(r => Array.from({ length: cost[r] }, (_, i) => `<span class="tok ${p.res[r] > i ? 'on' : ''}">${resIcon(r)}</span>`).join('')).join('');
+    const missing = need.filter(r => p.res[r] < cost[r]).map(r => `${cost[r] - p.res[r]}${resIcon(r)}`).join(' ');
+    // enough cards, but nowhere on the map to put it yet?
+    const noSpot = can > 0 && k !== 'dev' && S.phase === 'play' && !hasSpot(k);
+    const spotNote = { road: 'no free side next to your roads', village: 'build roads to a free corner first', town: 'no Village left to upgrade' }[k];
+    const mark = can > 0 ? `<span class="ok">✓${can > 1 ? ' ×' + can : ''}</span>` : '';
+    const note = noSpot ? `<div class="note">Cards ready · ${spotNote}</div>`
+      : can > 0 ? '' : left <= 0 ? `<div class="note">${k === 'dev' ? 'Deck is empty' : 'None left'}</div>`
+      : `<div class="note">Need ${missing}</div>`;
+    const tip = `${name}: ${need.map(r => `${cost[r]} ${RES_INFO[r].name}`).join(' + ')}${k === 'town' ? ' (upgrades one of your Villages)' : ''}`;
+    const icon = k === 'dev' ? '<span class="devIc">📜</span>' : `<img draggable="false" src="${Board3D.iconFor(k, p.color)}" alt="">`;
+    return `<div class="costRow ${noSpot ? 'cards' : can > 0 ? 'can' : ''}" title="${esc(tip)}">${icon}
+      <div class="cn"><div><b>${name}</b>${vp ? ` <span class="vpTag">${vp} VP</span>` : ''}</div><div class="toks">${toks}</div>${note}</div>
+      <div class="st">${mark}</div></div>`;
+  }).join('');
+}
+function renderCostCard() {
+  const el = $('costCard');
+  if (!S || S.phase === 'over' || !isWide()) { el.classList.add('hidden'); return; }
+  el.innerHTML = `<div class="costHead">What ${esc(cur().name)} can build${S.phase === 'setup' ? '<small>Setup pieces are free</small>' : ''}</div>${costRows(cur())}`;
+  el.classList.remove('hidden');
+}
+
 function renderDock() {
   const dock = $('dock');
-  if (!S || S.phase === 'over' || secretTime()) { dock.classList.add('hidden'); ui.prevHand = null; return; }
+  if (!S || S.phase === 'over') { dock.classList.add('hidden'); ui.prevHand = null; return; }
   const p = cur(), hid = hiddenVP(S.current);
   // which resource counts went up since the last look at this player's hand
   const prev = ui.prevHand && ui.prevHand.who === S.current ? ui.prevHand.res : null;
@@ -115,6 +150,7 @@ function renderDock() {
   }
 
   dock.innerHTML = `
+    ${isWide() ? '' : `<div class="costStrip">${costRows(p)}</div>`}
     <div class="sec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${esc(p.name)}</b> · ${totalVP(S.current)} points${hid ? ` (${hid} secret)` : ''}</div>
       <div class="row">${hand}</div></div>
     <div class="divider"></div>
@@ -128,10 +164,10 @@ function renderDock() {
 // ================================================================ side drawer
 function renderDrawer() {
   const dr = $('drawer');
-  const open = S && ui.drawer && !secretTime() && !(ui.drawer === 'cards' && S.phase === 'over');
+  const open = S && ui.drawer && !(ui.drawer === 'cards' && S.phase === 'over');
   document.body.classList.toggle('drawerOpen', !!open);
   if (!open) { dr.classList.add('hidden'); return; }
-  const tabs = [['cards', '📜 Cards'], ['log', '📖 Log'], ['info', '🏗 Costs']].filter(t => t[0] !== 'cards' || S.phase !== 'over');
+  const tabs = [['cards', '📜 Cards'], ['log', '📖 Log'], ['info', '⚓ Bank']].filter(t => t[0] !== 'cards' || S.phase !== 'over');
   let body = '';
   if (ui.drawer === 'cards') {
     const p = cur(), hid = hiddenVP(S.current);
@@ -155,12 +191,7 @@ function renderDrawer() {
     body = `<div class="box log">${S.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
   } else {
     const me = S.phase === 'over' ? null : S.current;
-    body = `<div class="box"><h4>Building costs</h4><div class="costs">
-        <div>Road</div><div>${costHtml(COSTS.road)}</div>
-        <div>Village <span class="vpTag">1 VP</span></div><div>${costHtml(COSTS.village)}</div>
-        <div>Town <span class="vpTag">2 VP</span></div><div>${costHtml(COSTS.town)}</div>
-        <div>Dev. card</div><div>${costHtml(COSTS.dev)}</div></div></div>
-      <div class="box"><h4>Bank</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${S.bank[r]} left</div>`).join('')}
+    body = `<div class="box"><h4>Bank</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${S.bank[r]} left</div>`).join('')}
         <div>📜 Cards</div><div>${S.deck.length} left</div></div></div>
       ${me !== null ? `<div class="box"><h4>${esc(cur().name)}'s trade rates</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${rateFor(me, r)} : 1</div>`).join('')}</div>
         <p class="hint">4:1 normally. A Village or Town on a harbour lowers it to 3:1, or 2:1 for that harbour's resource.</p></div>` : ''}
@@ -223,10 +254,18 @@ function layout() {
   rs.setProperty('--top-h', Math.round(top.height) + 'px');
   rs.setProperty('--dock-h', dockH + 'px');
   const drawerOpen = !$('drawer').classList.contains('hidden');
+  const cc = $('costCard'), costRight = cc.classList.contains('hidden') ? 0 : cc.getBoundingClientRect().right + 10;
+  // On a short window the cost card can reach down to the dice tray: then the dice sit beside it.
+  const tray = $('diceTray'), rr = $('rollResult');
+  tray.style.left = ''; rr.style.left = '';
+  if (costRight && !tray.classList.contains('hidden') && cc.getBoundingClientRect().bottom + 8 > tray.getBoundingClientRect().top) {
+    tray.style.left = costRight + 'px';
+    rr.style.left = (costRight + tray.offsetWidth + 10) + 'px';
+  }
   Board3D.setInsets({
     top: top.bottom + 40,                       // room for the hint line below the strip
     bottom: dockH ? dockH + 20 : 10,
-    left: 0,
+    left: costRight,
     right: drawerOpen && isWide() ? 360 : 0,
   });
 }
@@ -306,29 +345,17 @@ function renderOverlay() {
       <div class="winner">🏆 ${esc(w.name)} wins!</div>
       <div style="max-width:320px;margin:14px auto">${table}</div>
       <div class="footer" style="justify-content:center"><button data-act="closeWinner">Look at the board</button><button class="primary" data-act="menu">Play again</button></div></div>`;
-  } else if (S.phase === 'play' && S.awaitingHandoff) {
-    const p = cur();
-    html = `<div class="modal handoff" style="--pc:${p.color}">
-      <div class="round">Round ${S.round}</div>
-      <div class="big">${esc(p.name)}'s turn</div>
-      <p>Pass the PC to <b>${esc(p.name)}</b>. Your cards stay hidden until you start.</p>
-      <button class="primary" data-act="beginTurn">Start my turn</button></div>`;
   } else if (pend && pend.type === 'discard') {
     const j = pend.queue[0], q = S.players[j], need = pend.need[j];
-    if (!ui.discard || ui.discard.j !== j) ui.discard = { j, sel: emptyRes(), shown: false };
+    if (!ui.discard || ui.discard.j !== j) ui.discard = { j, sel: emptyRes() };
     const d = ui.discard, chosen = sumRes(d.sel);
-    html = d.shown
-      ? `<div class="modal" style="--pc:${q.color}"><h2>${esc(q.name)}: return ${need} cards</h2>
-          <p>You hold ${resTotal(q)} cards. Choose ${need} to give back to the bank.</p>
+    html = `<div class="modal" style="--pc:${q.color}"><h2>${esc(q.name)}: return ${need} cards</h2>
+          <p>A 7 was rolled and you hold ${resTotal(q)} cards. Choose ${need} to give back to the bank.</p>
           ${stepHead()}
           <div class="stepper"><span>You have</span>${RES.map(r => `<div class="cell"><b>${q.res[r]}</b></div>`).join('')}</div>
           ${stepper(d.sel, q.res, 'discard', 'Return')}
           <div class="footer"><span class="hint">${chosen} / ${need} chosen</span>
-            <button class="primary" data-act="doDiscard" ${chosen === need ? '' : 'disabled'}>Return cards</button></div></div>`
-      : `<div class="modal handoff" style="--pc:${q.color}"><h2>A 7 was rolled</h2>
-          <div class="big">${esc(q.name)}</div>
-          <p>has more than ${HAND_LIMIT} cards and must return ${need} to the bank. Pass the PC to ${esc(q.name)}.</p>
-          <button class="primary" data-act="showDiscard">Show my cards</button></div>`;
+            <button class="primary" data-act="doDiscard" ${chosen === need ? '' : 'disabled'}>Return cards</button></div></div>`;
   } else if (pend && pend.type === 'steal') {
     html = `<div class="modal"><h2>Steal a card</h2>
       <p>Pick a player next to the Bandit. You take 1 random card from them.</p>
@@ -344,7 +371,6 @@ function renderOverlay() {
   } else if (m && m.type === 'trade') {
     const p = cur(), q = S.players[m.partner];
     const others = S.players.map((o, i) => i).filter(i => i !== S.current);
-    const valid = tradeValid(m.partner, m.give, m.get);
     if (m.confirming) {
       html = `<div class="modal handoff" style="--pc:${q.color}"><h2>Trade offer</h2>
         <p><b>${esc(p.name)}</b> offers <b>${fmtRes(m.give)}</b><br>for your <b>${fmtRes(m.get)}</b>.</p>
@@ -352,17 +378,17 @@ function renderOverlay() {
         <div class="footer" style="justify-content:center">
           <button data-act="declineTrade">Decline</button><button class="primary" data-act="acceptTrade">Accept</button></div></div>`;
     } else {
-      const full = { timber: 19, brick: 19, wool: 19, grain: 19, ore: 19 };
       html = `<div class="modal wide"><h2>🤝 Trade with a player</h2>
         <div class="row">Trade with <select data-field="partner">${others.map(i => `<option value="${i}" ${i === m.partner ? 'selected' : ''}>${esc(S.players[i].name)} (${resTotal(S.players[i])} cards)</option>`).join('')}</select></div>
         ${stepHead()}
+        <div class="stepper"><span>You have</span>${RES.map(r => `<div class="cell"><b>${p.res[r]}</b></div>`).join('')}</div>
         ${stepper(m.give, p.res, 'give', 'You give')}
-        ${stepper(m.get, full, 'get', 'You want')}
-        <p class="hint">Both sides must offer something, and you can't swap a resource for the same one. ${esc(q.name)} decides on the next screen.</p>
+        <div class="stepper"><span>${esc(q.name)} has</span>${RES.map(r => `<div class="cell"><b>${q.res[r]}</b></div>`).join('')}</div>
+        ${stepper(m.get, q.res, 'get', 'You want')}
+        <p class="hint">You can only offer cards you have and ask for cards ${esc(q.name)} has. Both sides must offer something, and you can't swap a resource for the same one. ${esc(q.name)} decides on the next screen.</p>
         <div class="footer"><button data-act="closeModal">Cancel</button>
           <button class="primary" data-act="proposeTrade" ${sumRes(m.give) && sumRes(m.get) && !RES.some(r => m.give[r] && m.get[r]) ? '' : 'disabled'}>Offer to ${esc(q.name)}</button></div>
         ${m.note ? `<p class="hint">${esc(m.note)}</p>` : ''}</div>`;
-      void valid;
     }
   } else if (m && m.type === 'harvest') {
     html = `<div class="modal"><h2>Harvest Festival</h2><p>Take any 2 resources from the bank.</p>
@@ -373,7 +399,13 @@ function renderOverlay() {
       <div class="row">${RES.map(r => `<button data-act="doMonopoly" data-res="${r}">${resIcon(r)} ${RES_INFO[r].name}</button>`).join('')}</div>
       <div class="footer"><button data-act="closeModal">Cancel</button></div></div>`;
   }
-  ov.innerHTML = html;
+  const key = html ? (html.match(/<h2>.*?<\/h2>|class="winner">[^<]*/) || [html.slice(0, 60)])[0] : null;
+  if (html !== ui.ovHtml) {
+    ov.innerHTML = html; ui.ovHtml = html;
+    const md = ov.querySelector('.modal');
+    if (md && key !== ui.ovKey) md.classList.add('appear');
+  }
+  ui.ovKey = key;
   ov.classList.toggle('hidden', !html);
 }
 
@@ -414,7 +446,14 @@ function renderBoard() {
 }
 
 function render() {
-  renderTop(); renderDock(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
+  // No hand-over screen: when a turn ends the next player starts straight away.
+  if (S && S.phase === 'play' && S.awaitingHandoff) {
+    beginTurn();                                 // saves and calls render() again
+    const p = cur();
+    if (S.phase === 'play') toast(`<b style="color:${p.color}">${esc(p.name)}</b>'s turn · Round ${S.round}`);
+    return;
+  }
+  renderTop(); renderDock(); renderCostCard(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
   layout();
   renderBoard();
   if (S && S.lastSteal && S.lastSteal !== ui.seenSteal) {
@@ -534,7 +573,6 @@ const ACTIONS = {
     Board3D.resetView();
   },
   continue: () => { S = loadSave(); applyHarbors(); ui.modal = null; ui.seenSteal = S.lastSteal; render(); },
-  beginTurn: () => beginTurn(),
   roll,
   endTurn: () => { ui.selected = null; if (ui.drawer === 'cards') ui.drawer = null; endTurn(); },
   drawer: d => { ui.drawer = ui.drawer === d.tab ? null : d.tab; render(); },
@@ -571,7 +609,6 @@ const ACTIONS = {
   },
   acceptTrade: () => { const m = ui.modal; ui.modal = null; playerTrade(m.partner, m.give, m.get); },
   declineTrade: () => { const m = ui.modal; log(`${S.players[m.partner].name} declined ${cur().name}'s offer.`); m.confirming = false; save(); render(); },
-  showDiscard: () => { ui.discard.shown = true; render(); },
   doDiscard: () => { const d = ui.discard; ui.discard = null; discard(d.j, d.sel); },
   steal: d => steal(+d.j),
   resetView: () => Board3D.resetView(),
@@ -608,6 +645,10 @@ if (!Board3D.init($('board'), $('diceTray'))) {
   $('boardWrap').insertAdjacentHTML('beforeend', '<div class="nogl">The 3D map needs WebGL and an internet connection the first time it loads. Please try a current version of Chrome, Edge, Firefox or Safari.</div>');
 }
 new ResizeObserver(() => Board3D.resize()).observe($('boardWrap'));
-window.addEventListener('resize', () => layout());
+ui.wide = isWide();
+window.addEventListener('resize', () => {
+  if (isWide() !== ui.wide) { ui.wide = isWide(); render(); }  // costs move between their own card and the dock
+  else layout();
+});
 Board3D.resize();
 render();
