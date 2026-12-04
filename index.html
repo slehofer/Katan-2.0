@@ -21,7 +21,11 @@
           <button id="rollBtn" class="primary" data-act="roll">🎲 Roll dice</button>
           <div id="rollResult" class="hidden"></div>
         </div>
-        <button id="viewBtn" class="small" data-act="resetView" title="Reset the camera">⟲ Reset view</button>
+        <div id="viewBtns">
+          <button class="small" data-act="zoomIn" title="Zoom in">＋</button>
+          <button class="small" data-act="zoomOut" title="Zoom out">－</button>
+          <button class="small" data-act="resetView" title="Show the whole board">⟲ Whole board</button>
+        </div>
         <div id="toast" class="hidden"></div>
       </section>
       <aside id="right"></aside>

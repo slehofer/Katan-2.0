@@ -644,13 +644,31 @@ const Board3D = (() => {
   }
 
   // ------------------------------------------------------------ camera & input
+  // the camera distance at which the whole board (its frame corners) fits on screen
   function fitDist() {
-    const vfov = camera.fov * Math.PI / 180, hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
-    const R = FRAME_OUT + 0.2;
-    const dh = R / Math.tan(hfov / 2);
-    const dv = (R * (0.35 + 0.65 * Math.cos(view.phi))) / Math.tan(vfov / 2) * 1.05;
-    return Math.max(dh, dv);
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      for (const y of [0.26, -0.32]) pts.push(new THREE.Vector3(FRAME_OUT * Math.cos(a), y, FRAME_OUT * Math.sin(a)));
+    }
+    const keepZoom = view.zoom;
+    view.zoom = 1;
+    let lo = 2, hi = 120;
+    for (let k = 0; k < 32; k++) {
+      view.dist = (lo + hi) / 2;
+      updateCamera();
+      camera.updateMatrixWorld();
+      const fits = pts.every(p => {
+        const q = p.clone().project(camera);
+        return q.z < 1 && Math.abs(q.x) <= 0.95 && q.y <= 0.84 && q.y >= -0.95;
+      });
+      if (fits) hi = view.dist; else lo = view.dist;
+    }
+    view.zoom = keepZoom;
+    return hi;
   }
+  const ZOOM_MIN = 0.3, ZOOM_MAX = 1.8;
+  function zoomBy(f) { view.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, view.zoom * f)); updateCamera(); }
   function updateCamera() {
     const d = view.dist * view.zoom, L = view.look;
     camera.position.set(L.x + d * Math.sin(view.phi) * Math.sin(view.theta), L.y + d * Math.cos(view.phi), L.z + d * Math.sin(view.phi) * Math.cos(view.theta));
@@ -692,8 +710,9 @@ const Board3D = (() => {
     });
     canvas.addEventListener('wheel', e => {
       e.preventDefault();
-      view.zoom = Math.min(1.35, Math.max(0.42, view.zoom * Math.exp(e.deltaY * 0.0012)));
-      updateCamera();
+      // Firefox reports lines or pages instead of pixels; a trackpad pinch arrives with ctrlKey
+      const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+      zoomBy(Math.exp(Math.max(-100, Math.min(100, dy)) * (e.ctrlKey ? 0.01 : 0.0015)));
     }, { passive: false });
   }
 
@@ -704,15 +723,18 @@ const Board3D = (() => {
     const h = GEO.hexes[t.id]; return new THREE.Vector3(h.x, TOP, h.z);
   }
   function toScreen(p) { const q = p.clone().project(camera); return [(q.x + 1) / 2 * W, (1 - q.y) / 2 * H]; }
-  function nearest(x, y, list) {
+  // The target closest to a screen point. "generous" is for carrying a piece: then the nearest
+  // glowing spot wins even when the piece is let go in the middle of a tile.
+  function nearest(x, y, list, generous) {
     if (!api.ok || !list.length) return null;
     let best = null, bestD = Infinity;
     for (const t of list) {
       const w = worldOf(t), [sx, sy] = toScreen(w);
       // how big one tile-unit looks here on screen
       const [ux, uy] = toScreen(w.clone().add(new THREE.Vector3(1, 0, 0)));
-      const unit = Math.hypot(ux - sx, uy - sy);
-      const lim = unit * (t.type === 'v' ? 0.42 : t.type === 'e' ? 0.36 : 0.85);
+      const [vx, vy] = toScreen(w.clone().add(new THREE.Vector3(0, 0, 1)));
+      const unit = Math.max(Math.hypot(ux - sx, uy - sy), Math.hypot(vx - sx, vy - sy));
+      const lim = unit * (generous ? 1.1 : (t.type === 'v' ? 0.42 : t.type === 'e' ? 0.36 : 0.85));
       const d = Math.hypot(sx - x, sy - y);
       if (d < lim && d < bestD) { best = t; bestD = d; }
     }
@@ -789,5 +811,5 @@ const Board3D = (() => {
     }
   }
 
-  return Object.assign(api, { init, build, syncPieces, setMarks, flash, roll, showDice, resize, resetView, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
+  return Object.assign(api, { init, build, syncPieces, setMarks, flash, roll, showDice, resize, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
 })();

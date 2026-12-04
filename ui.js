@@ -77,12 +77,12 @@ function renderLeft() {
     const st = pieceState(k);
     if (k === 'bandit') {
       return `<div class="piece bandit" data-piece="bandit">
-        <img class="picon" src="${Board3D.iconFor('bandit')}" alt="">
+        <img class="picon" draggable="false" src="${Board3D.iconFor('bandit')}" alt="">
         <div class="pinfo"><div class="ptitle">Bandit</div><div class="pleft">Drag it to a new tile</div></div></div>`;
     }
     const free = S.phase === 'setup' || (S.pending && S.pending.type === 'roads' && k === 'road');
     return `<div class="piece ${st.ok ? '' : 'disabled'}" data-piece="${k}" title="${esc(st.reason)}">
-      <img class="picon" src="${Board3D.iconFor(k, p.color)}" alt="">
+      <img class="picon" draggable="false" src="${Board3D.iconFor(k, p.color)}" alt="">
       <div class="pinfo"><div class="ptitle">${PIECES[k].name}${PIECES[k].vp ? ` <span class="vpTag">${PIECES[k].vp} VP</span>` : ''}</div>
         <div class="pcost">${free ? 'free' : costHtml(COSTS[k])}</div>
         <div class="pleft">${p.supply[k]} left${!st.ok && st.reason ? ` · ${esc(st.reason)}` : ''}</div></div>
@@ -384,10 +384,17 @@ function updateHover(e) {
   const rect = $('board').getBoundingClientRect();
   const x = e.clientX - rect.left, y = e.clientY - rect.top;
   const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
-  const best = inside ? Board3D.nearest(x, y, ui.drag.targets) : null;
+  const best = inside ? Board3D.nearest(x, y, ui.drag.targets, true) : null;
   ui.drag.hover = best;
+  ui.drag.overBoard = inside;
   ghost.style.opacity = best ? '0' : '1';
   renderBoard();
+}
+function dropHelp(kind) {
+  if (kind === 'bandit') return 'Drop the Bandit on one of the glowing tiles.';
+  if (kind === 'road') return 'Roads go on the <b>sides</b> of tiles: drop it on a glowing line next to your village or road.';
+  if (kind === 'town') return 'A Town replaces one of your Villages: drop it on a glowing village.';
+  return 'Villages go on the <b>corners</b> where tiles meet: drop it on a glowing ring.';
 }
 
 document.addEventListener('pointerdown', e => {
@@ -408,10 +415,14 @@ window.addEventListener('pointerup', e => {
   if (!ui.drag) return;
   if (!ui.drag.moved && !ui.drag.sticky) { ui.drag.sticky = true; return; } // a click: the piece follows the cursor until the next click
   updateHover(e);
-  const { kind, hover } = ui.drag;
+  const { kind, hover, overBoard } = ui.drag;
   endDrag();
   if (hover) place(kind, hover);
+  else if (overBoard) toast(dropHelp(kind));
 });
+window.addEventListener('pointercancel', () => { if (ui.drag) endDrag(); });
+// stop the browser's own image dragging from taking over a piece
+document.addEventListener('dragstart', e => e.preventDefault());
 
 Board3D.canOrbit = () => !ui.drag;
 Board3D.onClick = (x, y) => {
@@ -493,6 +504,8 @@ const ACTIONS = {
   doDiscard: () => { const d = ui.discard; ui.discard = null; discard(d.j, d.sel); },
   steal: d => steal(+d.j),
   resetView: () => Board3D.resetView(),
+  zoomIn: () => Board3D.zoomBy(0.8),
+  zoomOut: () => Board3D.zoomBy(1.25),
 };
 
 document.addEventListener('click', e => {

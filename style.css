@@ -94,7 +94,8 @@ select, input {
   pointer-events: none; white-space: nowrap;
   backdrop-filter: blur(4px);
 }
-#viewBtn { position: absolute; top: 12px; right: 12px; background: rgba(40,28,18,.8); }
+#viewBtns { position: absolute; bottom: 16px; right: 16px; display: flex; gap: 6px; }
+#viewBtns button { background: rgba(40,28,18,.85); min-width: 34px; }
 .nogl { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 40px; text-align: center; color: #e9d8bd; font-size: 16px; }
 
 /* dice tray: the 3D dice are drawn into this box */
@@ -209,7 +210,7 @@ select, input {
   #players { flex-wrap: wrap; }
   .pcard { min-width: 140px; }
   #main { display: flex; flex-direction: column; }
-  #boardWrap { order: -1; height: 68vh; min-height: 380px; flex: none; }
+  #boardWrap { order: -1; height: 56vh; min-height: 300px; flex: none; position: sticky; top: 0; z-index: 3; box-shadow: 0 8px 18px rgba(0,0,0,.5); }
   #left, #right { overflow: visible; border: none; border-top: 1px solid #3f2f20; }
   .bankInfo { display: none; }
   #diceTray { width: 190px; height: 116px; }

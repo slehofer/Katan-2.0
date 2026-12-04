@@ -205,7 +205,10 @@ function pieceState(kind) {
   const free = S.pending && S.pending.type === 'roads' && kind === 'road';
   if (S.pending && !free) return { ok: false, reason: '' };
   if (!S.rolled && !free) return { ok: false, reason: 'Roll first' };
-  if (!free && !canPay(p, COSTS[kind])) return { ok: false, reason: 'Not enough resources' };
+  if (!free && !canPay(p, COSTS[kind])) {
+    const need = RES.filter(r => p.res[r] < (COSTS[kind][r] || 0)).map(r => `${COSTS[kind][r] - p.res[r]}${RES_INFO[r].icon}`).join(' ');
+    return { ok: false, reason: 'Still need ' + need };
+  }
   if (!validTargets(kind).length) return { ok: false, reason: 'No free spot' };
   return { ok: true, reason: '' };
 }
