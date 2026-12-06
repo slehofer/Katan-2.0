@@ -286,6 +286,21 @@ body.drawerOpen #viewBtns { right: 362px; }
 .stepper .head { text-align: center; font-size: 12px; color: var(--muted); }
 .playerInputs .row input { flex: 1; }
 
+/* ---------- menu and online rooms ---------- */
+.menuCols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.menuCols .box { display: flex; flex-direction: column; gap: 2px; }
+.menuCols .box h4 { font-size: 12px; }
+.notice { background: rgba(224, 151, 58, .14); border: 1px solid rgba(224, 151, 58, .5); border-radius: 9px; padding: 8px 11px; color: #f4dcb5 !important; }
+.roomCode { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 3px; color: #f0b866; background: rgba(0, 0, 0, .3); border-radius: 8px; padding: 1px 8px; }
+.roomCode.small { font-size: 15px; letter-spacing: 2px; }
+.seats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 12px 0 4px; }
+.seat { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 10px; background: rgba(0, 0, 0, .25); border: 1px solid var(--edge); }
+.seat.empty { opacity: .55; border-style: dashed; }
+.seat .hint { margin: 0 0 0 auto; font-size: 12px; }
+.net { margin-left: 10px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: #8fdc7a; background: rgba(0, 0, 0, .3); border-radius: 999px; padding: 2px 8px; letter-spacing: 1px; }
+.net.off { color: #ff8a7a; animation: breathe 1.2s ease-in-out infinite; }
+.chip .nm small { font-size: 10px; font-weight: 600; color: #2a1a08; background: var(--pc); border-radius: 4px; padding: 0 4px; margin-left: 3px; }
+
 /* ---------- smaller screens ---------- */
 /* short desktop windows: a compact cost card (one line per item, the lit tokens show what is missing) */
 @media (max-height: 760px) and (min-width: 861px) {
@@ -330,6 +345,11 @@ body.drawerOpen #viewBtns { right: 362px; }
   .costStrip .toks { gap: 1px; margin-top: 2px; }
   .costStrip .tok { width: 13px; height: 17px; font-size: 10px; border-radius: 4px; }
   .chip .badge { display: none; }   /* already counted in the points */
+  .menuCols { grid-template-columns: 1fr; }
+  .seats { grid-template-columns: 1fr; }
+  .brand { display: flex !important; }
+  .brand > :not(.net) { display: none; }
+  .net { margin-left: 0; }
   .costStrip .st { position: absolute; top: 2px; right: 5px; }
   .costStrip .ok { font-size: 12px; }
   .rcard { width: 44px; height: 56px; }
@@ -351,3 +371,8 @@ body.drawerOpen #viewBtns { right: 362px; }
   #tileCard { left: 6px; right: 6px; width: auto; }
   body.drawerOpen #tileCard { right: 6px; }
 }
+
+/* ---------- music */
+.musicBtn.off { opacity: .6; }
+.musicRow { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.musicRow input[type=range] { flex: 1; max-width: 220px; accent-color: var(--accent); }

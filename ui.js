@@ -1,20 +1,67 @@
 'use strict';
-// Hexhold — screen layout, dialogs, drag & drop and input.
+// Hexhold — screen layout, dialogs, drag & drop, input and online rooms.
 // The 3D map fills the window. Floating on top: the player strip (top), the dock
-// with the current player's hand, pieces and next action (bottom), a side drawer
-// (cards / log / costs) and a small card for the selected tile.
+// with this player's hand, pieces and next action (bottom), a side drawer
+// (cards / log / bank), the building-cost card and a small card for the selected tile.
+//
+// Two ways to play:
+//   on one PC   every player uses this screen in turn; "me" is whoever's turn it is
+//   online      every device is one player ("me" is this device's seat) and the game state
+//               lives in a shared room (see net.js). Every move goes through act().
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ui = {
   modal: null, names: ['', '', '', ''], count: 3, rolling: false, selected: null, drag: null, discard: null,
   seenSteal: null, toastTimer: 0, drawer: null, winnerClosed: false, prevHand: null, seenGain: null,
+  seenTurn: null, seenRoll: null,
+  online: null,                       // { code, room, seat, unwatch } while in an online room
+  oname: '', ocode: '', notice: '', connected: true,
 };
 const resIcon = r => RES_INFO[r].icon;
 const costHtml = c => RES.filter(r => c[r]).map(r => `<span class="cost">${c[r] > 1 ? c[r] : ''}${resIcon(r)}</span>`).join('');
 const isWide = () => window.innerWidth > 860;
 
-function canAct() { return S && S.phase === 'play' && S.rolled && !S.pending && !ui.rolling && !S.awaitingHandoff; }
+// ---------------------------------------------------------------- who is looking at this screen
+const isOnline = () => !!(S && ui.online && ui.online.room && ui.online.room.status === 'playing');
+const meIdx = () => (isOnline() ? ui.online.seat : S ? S.current : 0);
+const me = () => S.players[meIdx()];
+const myTurn = () => !isOnline() || S.current === ui.online.seat;
+const whoHtml = p => `<b style="color:${p.color}">${esc(p.name)}</b>`;
+
+function canAct() { return S && S.phase === 'play' && myTurn() && S.rolled && !S.pending && !ui.rolling && !S.awaitingHandoff; }
+function myPieceState(k) {
+  if (!myTurn()) return { ok: false, reason: `Wait for your turn: ${cur().name} is playing` };
+  return pieceState(k);
+}
+
+// ---------------------------------------------------------------- making a move
+// After a move: if the turn passed on, the next player starts straight away.
+function settle() { if (S && S.phase === 'play' && S.awaitingHandoff) beginTurn(); }
+
+// Run a move. On one PC it simply happens. Online it runs inside a room transaction on the
+// latest shared state, so it can't clash with a move from another device; every device then
+// sees the new state through its room watcher. Returns a promise of fn's result.
+function act(fn) {
+  if (!S) return Promise.resolve();
+  if (!isOnline()) {
+    let r;
+    quiet = true;
+    try { r = fn(); settle(); } finally { quiet = false; }
+    changed();
+    return Promise.resolve(r);
+  }
+  let r;
+  return Net.update(ui.online.code, room => {
+    if (!room || room.status !== 'playing' || !room.S) return;   // abort
+    S = room.S;
+    quiet = true;
+    try { r = fn(); settle(); if (S.log.length > 60) S.log.length = 60; } finally { quiet = false; }
+    room.S = S;
+    return room;
+  }).then(res => { if (res.room) adoptRoom(res.room); return r; })
+    .catch(e => { toast('Connection problem: ' + esc(e.message || e)); render(); });
+}
 
 // ================================================================ top strip
 function renderTop() {
@@ -27,9 +74,10 @@ function renderTop() {
     chips = S.players.map((p, i) => {
       const vp = over ? totalVP(i) : publicVP(i), active = i === S.current && !over;
       const g = S.lastRoll && S.lastRoll.gains && S.lastRoll.gains[i];
-      const tip = `${p.name}: ${vp} of ${WIN_VP} points shown · ${resTotal(p)} resource cards · ${p.dev.length} development cards · ${p.knights} knights played · longest road ${S.roadLens[i]}`;
-      return `<div class="chip ${active ? 'active' : ''}" style="--pc:${p.color}" title="${esc(tip)}">
-        <span class="dot"></span><span class="nm">${esc(p.name)}</span>
+      const you = isOnline() && i === ui.online.seat;
+      const tip = `${p.name}${you ? ' (you)' : ''}: ${vp} of ${WIN_VP} points shown · ${resTotal(p)} resource cards · ${p.dev.length} development cards · ${p.knights} knights played · longest road ${S.roadLens[i]}`;
+      return `<div class="chip ${active ? 'active' : ''} ${you ? 'you' : ''}" style="--pc:${p.color}" title="${esc(tip)}">
+        <span class="dot"></span><span class="nm">${esc(p.name)}${you ? ' <small>you</small>' : ''}</span>
         <span class="vp">${vp}</span>
         <span class="mini">🂠 ${resTotal(p)} · 📜 ${p.dev.length}</span>
         ${S.longest === i ? '<span class="badge" title="Longest Road: +2 points">🛤</span>' : ''}
@@ -39,19 +87,37 @@ function renderTop() {
     }).join('');
     if (gk) ui.seenGain = gk;
   }
+  const room = ui.online ? `<span class="net ${ui.connected ? '' : 'off'}" title="${ui.connected ? 'Online room' : 'Connection lost: trying again…'}">● ${ui.online.code}</span>` : '';
   $('topbar').innerHTML = `
-    <div class="brand">⬢ <span class="name">Hexhold</span><small>${phase}</small></div>
+    <div class="brand">⬢ <span class="name">Hexhold</span><small>${phase}</small>${room}</div>
     <div class="chips">${chips}</div>
     <div class="topBtns">
       ${S ? `<button class="iconBtn ${ui.drawer === 'log' ? 'primary' : ''}" data-act="drawer" data-tab="log" title="Game log">📖 <span class="lbl">Log</span></button>` : ''}
+      <button class="iconBtn musicBtn ${Music.on ? "" : "off"}" data-act="music" title="${Music.on ? "Music on: click to mute" : "Music off: click to play"}">${Music.on ? "🔊" : "🔇"}</button>
       <button class="iconBtn" data-act="rules" title="Rules">? <span class="lbl">Rules</span></button>
-      <button class="iconBtn" data-act="menu" title="New game">☰ <span class="lbl">Menu</span></button>
+      <button class="iconBtn" data-act="menu" title="Menu">☰ <span class="lbl">Menu</span></button>
     </div>`;
 }
 
 // ================================================================ bottom dock
+function waitingText() {
+  const pend = S.pending, who = whoHtml(cur());
+  if (pend && pend.type === 'discard') {
+    const names = pend.queue.filter(j => j !== meIdx()).map(j => whoHtml(S.players[j])).join(', ');
+    return names ? `Waiting for ${names} to return cards…` : '';
+  }
+  if (S.phase === 'setup') return `${who} is placing a ${S.setupPiece === 'village' ? 'Village' : 'Road'}…`;
+  if (ui.rolling) return `${who} is rolling…`;
+  if (pend && pend.type === 'bandit') return `${who} is moving the Bandit…`;
+  if (pend && pend.type === 'steal') return `${who} is choosing who to rob…`;
+  if (pend && pend.type === 'roads') return `${who} is building free roads…`;
+  if (!S.rolled) return `${who} is about to roll…`;
+  return `${who} is building and trading…`;
+}
+
 function ctxHtml() {
   const pend = S.pending;
+  if (!myTurn()) return `<div class="ctxText">⏳ ${waitingText()}</div>`;
   if (S.phase === 'setup') {
     const second = S.setupStep >= S.players.length;
     return S.setupPiece === 'village'
@@ -64,36 +130,39 @@ function ctxHtml() {
       <div class="ctxText">Move the <b>Bandit</b> to another tile.<small>Drag it, or click a glowing tile.</small></div></div>`;
   }
   if (pend && pend.type === 'roads') return `<div class="ctxText">Road Building: place <b>${pend.left}</b> free road${pend.left > 1 ? 's' : ''}.<small>Drag the Road onto a glowing side.</small></div>`;
+  if (pend && pend.type === 'discard') return `<div class="ctxText">⏳ ${waitingText() || 'Returning cards…'}</div>`;
   if (pend) return `<div class="ctxText">Waiting…</div>`;
   if (ui.rolling) return `<button class="bigBtn" disabled>🎲 Rolling…</button>`;
   if (!S.rolled) return `<button class="bigBtn primary pulse" data-act="roll" title="Space">🎲 Roll dice</button>
     <div class="ctxText"><small>You may play a Knight first.</small></div>`;
-  return `<button class="bigBtn primary" data-act="endTurn">End turn ➜</button>
-    <div class="ctxText"><small>Build, trade or buy cards first.</small></div>`;
+  const offer = S.offer && S.offer.from === meIdx()
+    ? `<div class="ctxText"><small>🤝 Waiting for ${whoHtml(S.players[S.offer.to])} to answer… <button class="small" data-act="withdrawOffer">Withdraw</button></small></div>`
+    : '<div class="ctxText"><small>Build, trade or buy cards first.</small></div>';
+  return `<button class="bigBtn primary" data-act="endTurn">End turn ➜</button>${offer}`;
 }
 
 // ================================================================ building costs, always on screen
 // One row per thing you can build: its cost as resource tokens (lit = you hold that card),
-// and whether the current player can pay for it right now.
+// and whether that player can pay for it right now.
 
-// Is there anywhere on the map this piece could go right now (cards and dice aside)?
-function hasSpot(kind) {
-  const i = S.current;
+// Is there anywhere on the map player i could put this piece (cards and dice aside)?
+function hasSpot(kind, i) {
   if (kind === 'road') return GEO.edges.some(e => roadOK(e.id, i));
   if (kind === 'village') return GEO.verts.some(v => villageOK(v.id, i));
   return GEO.verts.some(v => { const b = buildingAt(v.id); return b && b.owner === i && b.kind === 'village'; });
 }
-function costRows(p) {
+function costRows(i) {
+  const p = S.players[i];
   const items = [['road', 'Road', 0], ['village', 'Village', 1], ['town', 'Town', 2], ['dev', 'Dev. card', 0]];
   return items.map(([k, name, vp]) => {
     const cost = COSTS[k], need = RES.filter(r => cost[r]);
     const afford = Math.min(...need.map(r => Math.floor(p.res[r] / cost[r])));
     const left = k === 'dev' ? S.deck.length : p.supply[k];
     const can = Math.min(afford, left);
-    const toks = need.map(r => Array.from({ length: cost[r] }, (_, i) => `<span class="tok ${p.res[r] > i ? 'on' : ''}">${resIcon(r)}</span>`).join('')).join('');
+    const toks = need.map(r => Array.from({ length: cost[r] }, (_, n) => `<span class="tok ${p.res[r] > n ? 'on' : ''}">${resIcon(r)}</span>`).join('')).join('');
     const missing = need.filter(r => p.res[r] < cost[r]).map(r => `${cost[r] - p.res[r]}${resIcon(r)}`).join(' ');
     // enough cards, but nowhere on the map to put it yet?
-    const noSpot = can > 0 && k !== 'dev' && S.phase === 'play' && !hasSpot(k);
+    const noSpot = can > 0 && k !== 'dev' && S.phase === 'play' && !hasSpot(k, i);
     const spotNote = { road: 'no free side next to your roads', village: 'build roads to a free corner first', town: 'no Village left to upgrade' }[k];
     const mark = can > 0 ? `<span class="ok">✓${can > 1 ? ' ×' + can : ''}</span>` : '';
     const note = noSpot ? `<div class="note">Cards ready · ${spotNote}</div>`
@@ -109,24 +178,25 @@ function costRows(p) {
 function renderCostCard() {
   const el = $('costCard');
   if (!S || S.phase === 'over' || !isWide()) { el.classList.add('hidden'); return; }
-  el.innerHTML = `<div class="costHead">What ${esc(cur().name)} can build${S.phase === 'setup' ? '<small>Setup pieces are free</small>' : ''}</div>${costRows(cur())}`;
+  const title = isOnline() ? 'What you can build' : `What ${esc(cur().name)} can build`;
+  el.innerHTML = `<div class="costHead">${title}${S.phase === 'setup' ? '<small>Setup pieces are free</small>' : ''}</div>${costRows(meIdx())}`;
   el.classList.remove('hidden');
 }
 
 function renderDock() {
   const dock = $('dock');
   if (!S || S.phase === 'over') { dock.classList.add('hidden'); ui.prevHand = null; return; }
-  const p = cur(), hid = hiddenVP(S.current);
+  const i = meIdx(), p = me(), hid = hiddenVP(i);
   // which resource counts went up since the last look at this player's hand
-  const prev = ui.prevHand && ui.prevHand.who === S.current ? ui.prevHand.res : null;
-  ui.prevHand = { who: S.current, res: { ...p.res } };
+  const prev = ui.prevHand && ui.prevHand.who === i ? ui.prevHand.res : null;
+  ui.prevHand = { who: i, res: { ...p.res } };
   const hand = RES.map(r => `<div class="rcard r-${r} ${p.res[r] ? '' : 'zero'} ${prev && p.res[r] > prev[r] ? 'up' : ''}" title="${RES_INFO[r].name}: ${p.res[r]}">
       <span class="ic">${resIcon(r)}</span><span class="lbl">${RES_INFO[r].name}</span><span class="n">${p.res[r]}</span></div>`).join('');
 
   const pend = S.pending;
   const readyKind = S.phase === 'setup' ? S.setupPiece : pend && pend.type === 'roads' ? 'road' : null;
   const pieces = PIECE_ORDER.map(k => {
-    const st = pieceState(k);
+    const st = myPieceState(k);
     const free = S.phase === 'setup' || (pend && pend.type === 'roads' && k === 'road');
     const tip = st.ok ? `${PIECES[k].name}: drag it onto the map` : st.reason;
     return `<div class="piece ${st.ok ? '' : 'disabled'} ${st.ok && readyKind === k ? 'ready' : ''}" data-piece="${k}" data-reason="${esc(st.reason || '')}" title="${esc(tip)}">
@@ -140,18 +210,19 @@ function renderDock() {
   let tools = '';
   if (S.phase === 'play') {
     const ready = canAct();
-    const best = Math.min(...RES.map(r => rateFor(S.current, r)));
+    const why = !myTurn() ? 'Not your turn' : 'Roll the dice first';
+    const best = Math.min(...RES.map(r => rateFor(i, r)));
     tools = `<div class="divider"></div>
       <div class="sec"><div class="secLbl minor">Actions</div><div class="tools">
         <button data-act="drawer" data-tab="cards" class="${ui.drawer === 'cards' ? 'primary' : ''}" title="Development cards">📜 <span class="lbl">Cards</span><span class="count">${p.dev.length}</span></button>
-        <button data-act="openTrade" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with another player' : 'Roll the dice first'}">🤝 <span class="lbl">Trade</span></button>
-        <button data-act="openBank" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with the bank' : 'Roll the dice first'}">⚓ <span class="lbl">Bank</span><span class="count">${best}:1</span></button>
+        <button data-act="openTrade" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with another player' : why}">🤝 <span class="lbl">Trade</span></button>
+        <button data-act="openBank" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with the bank' : why}">⚓ <span class="lbl">Bank</span><span class="count">${best}:1</span></button>
       </div></div>`;
   }
 
   dock.innerHTML = `
-    ${isWide() ? '' : `<div class="costStrip">${costRows(p)}</div>`}
-    <div class="sec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${esc(p.name)}</b> · ${totalVP(S.current)} points${hid ? ` (${hid} secret)` : ''}</div>
+    ${isWide() ? '' : `<div class="costStrip">${costRows(i)}</div>`}
+    <div class="sec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${esc(p.name)}${isOnline() ? ' (you)' : ''}</b> · ${totalVP(i)} points${hid ? ` (${hid} secret)` : ''}</div>
       <div class="row">${hand}</div></div>
     <div class="divider"></div>
     <div class="sec"><div class="secLbl minor">Build</div><div class="row">${pieces}</div></div>
@@ -170,30 +241,30 @@ function renderDrawer() {
   const tabs = [['cards', '📜 Cards'], ['log', '📖 Log'], ['info', '⚓ Bank']].filter(t => t[0] !== 'cards' || S.phase !== 'over');
   let body = '';
   if (ui.drawer === 'cards') {
-    const p = cur(), hid = hiddenVP(S.current);
+    const i = meIdx(), p = me(), hid = hiddenVP(i), mine = myTurn();
     const groups = {};
     p.dev.forEach(c => { (groups[c.type] = groups[c.type] || []).push(c); });
     const list = Object.keys(DEV).filter(t => groups[t]).map(t => {
-      const cards = groups[t], playable = cards.find(c => !devBlock(c));
-      const block = playable ? '' : devBlock(cards[0]);
+      const cards = groups[t], playable = mine && cards.find(c => !devBlock(c));
+      const block = playable ? '' : mine ? devBlock(cards[0]) : 'Only on your turn';
       return `<div class="devcard"><div><b>${DEV[t].name}</b>${cards.length > 1 ? ` ×${cards.length}` : ''}<div class="devtext">${esc(DEV[t].text)}</div></div>
         ${t === 'vp' ? '<span class="vpTag">+1 VP</span>' : `<button class="small ${playable ? 'primary' : ''}" data-act="playDev" data-type="${t}" ${playable ? '' : `disabled title="${esc(block)}"`}>Play</button>`}</div>`;
     }).join('');
-    body = `<div class="box"><h4>${esc(p.name)}'s score</h4><b style="font-size:20px">${totalVP(S.current)}</b> / ${WIN_VP} points
+    body = `<div class="box"><h4>${isOnline() ? 'Your' : esc(p.name) + "'s"} score</h4><b style="font-size:20px">${totalVP(i)}</b> / ${WIN_VP} points
         ${hid ? `<div class="hint">${hid} of them come from secret Victory Point cards that only you can see.</div>` : ''}</div>
       <div class="box"><h4>Development cards</h4>
         ${S.phase === 'play'
-          ? `<button style="width:100%" data-act="buyDev" ${canBuyDev() ? '' : 'disabled'}>Buy a card ${costHtml(COSTS.dev)}</button>
+          ? `<button style="width:100%" data-act="buyDev" ${mine && canBuyDev() ? '' : 'disabled'}>Buy a card ${costHtml(COSTS.dev)}</button>
              <p class="hint">${S.deck.length} left in the deck. Play one per turn, never on the turn you bought it.</p>`
           : '<p class="hint">You can buy cards once setup is over.</p>'}
         <div style="display:flex;flex-direction:column;gap:6px">${list || '<p class="hint">No cards yet.</p>'}</div></div>`;
   } else if (ui.drawer === 'log') {
     body = `<div class="box log">${S.log.map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
   } else {
-    const me = S.phase === 'over' ? null : S.current;
+    const i = S.phase === 'over' ? null : meIdx();
     body = `<div class="box"><h4>Bank</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${S.bank[r]} left</div>`).join('')}
         <div>📜 Cards</div><div>${S.deck.length} left</div></div></div>
-      ${me !== null ? `<div class="box"><h4>${esc(cur().name)}'s trade rates</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${rateFor(me, r)} : 1</div>`).join('')}</div>
+      ${i !== null ? `<div class="box"><h4>${isOnline() ? 'Your' : esc(me().name) + "'s"} trade rates</h4><div class="costs">${RES.map(r => `<div>${resIcon(r)} ${RES_INFO[r].name}</div><div>${rateFor(i, r)} : 1</div>`).join('')}</div>
         <p class="hint">4:1 normally. A Village or Town on a harbour lowers it to 3:1, or 2:1 for that harbour's resource.</p></div>` : ''}
       <div class="box"><h4>Special cards</h4><p class="hint" style="margin:0">🛤 Longest Road: ${S.longest !== null && S.longest !== undefined ? esc(S.players[S.longest].name) : 'nobody yet'} (needs ${ROAD_MIN}+)<br>
         ⚔️ Largest Army: ${S.army !== null && S.army !== undefined ? esc(S.players[S.army].name) : 'nobody yet'} (needs ${ARMY_MIN}+ knights)</p></div>`;
@@ -221,12 +292,13 @@ function renderHint() {
   const el = $('boardHint');
   let txt = '';
   if (S && !ui.modal && !S.awaitingHandoff && S.phase !== 'over') {
-    const p = cur(), who = `<b style="color:${p.color}">${esc(p.name)}</b>`;
+    const who = isOnline() ? '<b>Your turn</b>' : whoHtml(cur());
     if (ui.drag) txt = `Drop the ${ui.drag.kind === 'bandit' ? 'Bandit' : PIECES[ui.drag.kind].name} on a glowing spot · Esc to cancel`;
+    else if (!myTurn()) txt = `${whoHtml(cur())}'s turn`;
     else if (S.phase === 'setup') txt = `${who} — place a <b>${S.setupPiece === 'village' ? 'Village on a corner' : 'Road beside it'}</b>`;
     else if (S.pending && S.pending.type === 'bandit') txt = `${who} — move the <b>Bandit</b> to another tile`;
     else if (S.pending && S.pending.type === 'roads') txt = `${who} — place ${S.pending.left} free road${S.pending.left > 1 ? 's' : ''}`;
-    else if (!S.rolled && !ui.rolling) txt = `${who}'s turn — roll the dice`;
+    else if (!S.rolled && !ui.rolling) txt = isOnline() ? `${who} — roll the dice` : `${who}'s turn — roll the dice`;
   }
   el.innerHTML = txt;
   el.classList.toggle('hidden', !txt);
@@ -291,7 +363,7 @@ function rulesHtml() {
         <li>Town ${costHtml(COSTS.town)} (2 VP): upgrades one of your Villages and produces double.</li>
         <li>Development card ${costHtml(COSTS.dev)}: drawn face down.</li>
       </ul></li>
-    <li><b>End turn</b> and pass the PC to the next player.</li>
+    <li><b>End turn</b>: the next player takes over.</li>
   </ol>
   <h3>Development cards</h3>
   <p>Play at most one per turn, any time during your turn (even before rolling), but not on the turn you bought it. ${Object.values(DEV).map(d => `<b>${d.name}</b> (${d.count}): ${d.text}`).join(' ')}</p>
@@ -309,44 +381,118 @@ function stepper(sel, max, side, label) {
 const stepHead = () => `<div class="stepper"><span></span>${RES.map(r => `<div class="head">${resIcon(r)}<br>${RES_INFO[r].name}</div>`).join('')}</div>`;
 const resOptions = (sel, filter) => RES.filter(r => !filter || filter(r)).map(r => `<option value="${r}" ${r === sel ? 'selected' : ''}>${resIcon(r)} ${RES_INFO[r].name}</option>`).join('');
 
+function menuHtml() {
+  const m = ui.modal, saved = loadSave(), canContinue = saved && saved.phase !== 'over';
+  const inputs = [];
+  for (let i = 0; i < ui.count; i++) {
+    inputs.push(`<div class="row"><span class="dot" style="--pc:${COLORS[i]}"></span>
+      <input data-name="${i}" maxlength="16" placeholder="Player ${i + 1}" value="${esc(ui.names[i])}"></div>`);
+  }
+  let online;
+  if (!Net.available) {
+    online = `<p class="hint">Online play isn't switched on for this copy of the game yet.</p>`;
+  } else if (ui.online) {
+    online = `<p>You're in room <b class="roomCode small">${ui.online.code}</b>.</p>
+      <div class="row"><button class="primary" data-act="closeModal">Back to the room</button><button data-act="leaveRoom">Leave room</button></div>`;
+  } else {
+    online = `<p class="hint">Everyone plays on their own phone, tablet or computer.</p>
+      <div class="row"><input data-oname maxlength="16" placeholder="Your name" value="${esc(ui.oname)}" style="flex:1"></div>
+      <div class="row"><button class="primary" data-act="createRoom">Create a room</button></div>
+      <div class="row"><input data-ocode maxlength="5" placeholder="Code" value="${esc(ui.ocode)}" style="width:110px;text-transform:uppercase">
+        <button data-act="joinRoom" ${ui.ocode ? 'class="primary"' : ''}>Join</button></div>`;
+  }
+  return `<div class="modal wide">
+    <h2>⬢ Hexhold</h2>
+    <p>Settle an island: roll for resources, build roads, villages and towns, trade, and race to ${WIN_VP} victory points.</p>
+    ${ui.notice ? `<p class="notice">${esc(ui.notice)}</p>` : ''}
+    <div class="menuCols">
+      <div class="box"><h4>🖥 Everyone on this PC</h4>
+        <div class="row">Players:
+          ${[2, 3, 4].map(n => `<button class="small ${n === ui.count ? 'primary' : ''}" data-act="setCount" data-n="${n}">${n}</button>`).join('')}
+        </div>
+        <div class="playerInputs">${inputs.join('')}</div>
+        <div class="row">
+          ${canContinue ? '<button data-act="continue">Continue saved game</button>' : ''}
+          <button class="primary" data-act="start">Start</button>
+        </div></div>
+      <div class="box"><h4>🌐 Online, each on their own device</h4>${online}</div>
+    </div>
+    <div class="musicRow"><button class="small" data-act="music">${Music.on ? "🔊 Music on" : "🔇 Music off"}</button>
+      <input type="range" data-volume min="0" max="1" step="0.05" value="${Music.on ? Music.volume : 0}" aria-label="Music volume"></div>
+    <div class="footer">
+      ${(S || ui.online) && m === 'menu' ? '<button data-act="closeModal">Cancel</button>' : ''}
+      <button data-act="rules">Rules</button>
+    </div></div>`;
+}
+
+function roomLink(code) {
+  const u = new URL(location.href);
+  u.search = '';
+  u.searchParams.set('room', code);
+  if (Net.mode === 'local') u.searchParams.set('net', 'local');
+  return u.toString();
+}
+
+function lobbyHtml() {
+  const o = ui.online, room = o.room;
+  if (room === undefined) return `<div class="modal"><h2>Connecting…</h2><p>Opening room <b>${o.code}</b>.</p>
+    <div class="footer"><button data-act="leaveRoom">Cancel</button></div></div>`;
+  const host = room.host === Net.myId;
+  const seats = [0, 1, 2, 3].map(i => {
+    const s = room.seats[i];
+    if (!s) return `<div class="seat empty"><span class="dot" style="--pc:${COLORS[i]}"></span><span class="hint">Free seat</span></div>`;
+    return `<div class="seat"><span class="dot" style="--pc:${COLORS[i]}"></span><b>${esc(s.name)}</b>
+      ${s.id === Net.myId ? '<span class="vpTag">you</span>' : ''}${s.id === room.host ? '<span class="hint">host</span>' : ''}</div>`;
+  }).join('');
+  const hostName = (room.seats.find(s => s.id === room.host) || {}).name || 'the host';
+  return `<div class="modal">
+    <h2>Room <span class="roomCode">${o.code}</span></h2>
+    <p>Send your friends this link, or tell them the code:</p>
+    <div class="row"><input readonly value="${esc(roomLink(o.code))}" style="flex:1" data-select>
+      <button data-act="copyLink">Copy link</button></div>
+    <div class="seats">${seats}</div>
+    <div class="footer"><button data-act="leaveRoom">Leave</button>
+      ${host
+        ? `<span class="hint">${room.seats.length < 2 ? 'Waiting for at least one more player…' : 'Everyone in? Then start.'}</span>
+           <button class="primary" data-act="startOnline" ${room.seats.length >= 2 ? '' : 'disabled'}>Start game</button>`
+        : `<span class="hint">Waiting for ${esc(hostName)} to start the game…</span>`}
+    </div></div>`;
+}
+
 function renderOverlay() {
   const ov = $('overlay');
   let html = '';
   const m = ui.modal;
   const pend = S && S.pending;
-  if (!S || m === 'menu') {
-    const saved = loadSave(), canContinue = saved && saved.phase !== 'over';
-    const inputs = [];
-    for (let i = 0; i < ui.count; i++) {
-      inputs.push(`<div class="row"><span class="dot" style="--pc:${COLORS[i]}"></span>
-        <input data-name="${i}" maxlength="16" placeholder="Player ${i + 1}" value="${esc(ui.names[i])}"></div>`);
-    }
-    html = `<div class="modal">
-      <h2>⬢ Hexhold</h2>
-      <p>Settle an island: roll for resources, build roads, villages and towns, trade, and race to ${WIN_VP} victory points. 2–4 players share one PC and take turns.</p>
-      <div class="row">Players:
-        ${[2, 3, 4].map(n => `<button class="small ${n === ui.count ? 'primary' : ''}" data-act="setCount" data-n="${n}">${n}</button>`).join('')}
-      </div>
-      <div class="playerInputs">${inputs.join('')}</div>
-      <div class="footer">
-        ${S && m === 'menu' ? '<button data-act="closeModal">Cancel</button>' : ''}
-        ${canContinue && !S ? '<button data-act="continue">Continue saved game</button>' : ''}
-        <button data-act="rules">Rules</button>
-        <button class="primary" data-act="start">Start new game</button>
-      </div></div>`;
-  } else if (m === 'rules') {
+  const lobby = ui.online && (ui.online.room === undefined || (ui.online.room && ui.online.room.status !== 'playing'));
+  if (m === 'rules') {
     html = `<div class="modal wide">${rulesHtml()}</div>`;
+  } else if (m === 'menu' || (!S && !ui.online)) {
+    html = menuHtml();
+  } else if (lobby) {
+    html = lobbyHtml();
+  } else if (!S) {
+    html = '';
   } else if (S.phase === 'over' && !m && !ui.winnerClosed) {
     const w = S.players[S.winner];
     const table = S.players.map((p, i) => ({ p, i, vp: totalVP(i) })).sort((a, b) => b.vp - a.vp)
       .map(o => `<div class="row" style="margin:4px 0"><span class="dot" style="--pc:${o.p.color}"></span><b style="flex:1;text-align:left">${esc(o.p.name)}</b>${o.vp} points${hiddenVP(o.i) ? ` <span class="hint">(${hiddenVP(o.i)} secret)</span>` : ''}</div>`).join('');
     html = `<div class="modal handoff" style="--pc:${w.color}">
       <div class="round">Game over after ${S.round} rounds</div>
-      <div class="winner">🏆 ${esc(w.name)} wins!</div>
+      <div class="winner">🏆 ${esc(w.name)} ${isOnline() && S.winner === meIdx() ? '— you' : ''} win${isOnline() && S.winner === meIdx() ? '' : 's'}!</div>
       <div style="max-width:320px;margin:14px auto">${table}</div>
-      <div class="footer" style="justify-content:center"><button data-act="closeWinner">Look at the board</button><button class="primary" data-act="menu">Play again</button></div></div>`;
-  } else if (pend && pend.type === 'discard') {
-    const j = pend.queue[0], q = S.players[j], need = pend.need[j];
+      <div class="footer" style="justify-content:center"><button data-act="closeWinner">Look at the board</button>
+        ${isOnline() ? '<button class="primary" data-act="rematch">New game, same players</button>' : '<button class="primary" data-act="menu">Play again</button>'}</div></div>`;
+  } else if (isOnline() && S.offer && S.offer.to === meIdx() && !m) {
+    const o = S.offer, from = S.players[o.from], mine = me();
+    const ok = RES.every(r => mine.res[r] >= (o.get[r] || 0));
+    html = `<div class="modal handoff" style="--pc:${from.color}"><h2>Trade offer</h2>
+      <p>${whoHtml(from)} offers you <b>${fmtRes(o.give)}</b><br>for your <b>${fmtRes(o.get)}</b>.</p>
+      <p class="hint">You have ${fmtRes(mine.res) || 'no cards'}.</p>
+      <div class="footer" style="justify-content:center">
+        <button data-act="declineOffer">Decline</button><button class="primary" data-act="acceptOffer" ${ok ? '' : 'disabled title="You don\'t have those cards"'}>Accept</button></div></div>`;
+  } else if (pend && pend.type === 'discard' && (!isOnline() || pend.queue.includes(meIdx()))) {
+    const j = isOnline() ? meIdx() : pend.queue[0], q = S.players[j], need = pend.need[j];
     if (!ui.discard || ui.discard.j !== j) ui.discard = { j, sel: emptyRes() };
     const d = ui.discard, chosen = sumRes(d.sel);
     html = `<div class="modal" style="--pc:${q.color}"><h2>${esc(q.name)}: return ${need} cards</h2>
@@ -356,7 +502,7 @@ function renderOverlay() {
           ${stepper(d.sel, q.res, 'discard', 'Return')}
           <div class="footer"><span class="hint">${chosen} / ${need} chosen</span>
             <button class="primary" data-act="doDiscard" ${chosen === need ? '' : 'disabled'}>Return cards</button></div></div>`;
-  } else if (pend && pend.type === 'steal') {
+  } else if (pend && pend.type === 'steal' && myTurn()) {
     html = `<div class="modal"><h2>Steal a card</h2>
       <p>Pick a player next to the Bandit. You take 1 random card from them.</p>
       <div class="row">${pend.victims.map(j => `<button data-act="steal" data-j="${j}" style="border-color:${S.players[j].color}">${esc(S.players[j].name)} (${resTotal(S.players[j])} cards)</button>`).join('')}</div></div>`;
@@ -385,7 +531,7 @@ function renderOverlay() {
         ${stepper(m.give, p.res, 'give', 'You give')}
         <div class="stepper"><span>${esc(q.name)} has</span>${RES.map(r => `<div class="cell"><b>${q.res[r]}</b></div>`).join('')}</div>
         ${stepper(m.get, q.res, 'get', 'You want')}
-        <p class="hint">You can only offer cards you have and ask for cards ${esc(q.name)} has. Both sides must offer something, and you can't swap a resource for the same one. ${esc(q.name)} decides on the next screen.</p>
+        <p class="hint">You can only offer cards you have and ask for cards ${esc(q.name)} has. Both sides must offer something, and you can't swap a resource for the same one. ${esc(q.name)} decides ${isOnline() ? 'on their device' : 'on the next screen'}.</p>
         <div class="footer"><button data-act="closeModal">Cancel</button>
           <button class="primary" data-act="proposeTrade" ${sumRes(m.give) && sumRes(m.get) && !RES.some(r => m.give[r] && m.get[r]) ? '' : 'disabled'}>Offer to ${esc(q.name)}</button></div>
         ${m.note ? `<p class="hint">${esc(m.note)}</p>` : ''}</div>`;
@@ -399,11 +545,15 @@ function renderOverlay() {
       <div class="row">${RES.map(r => `<button data-act="doMonopoly" data-res="${r}">${resIcon(r)} ${RES_INFO[r].name}</button>`).join('')}</div>
       <div class="footer"><button data-act="closeModal">Cancel</button></div></div>`;
   }
+  // only redraw a dialog when it changed, and only animate it when a new one opens (no blinking)
   const key = html ? (html.match(/<h2>.*?<\/h2>|class="winner">[^<]*/) || [html.slice(0, 60)])[0] : null;
   if (html !== ui.ovHtml) {
+    const focused = document.activeElement && ov.contains(document.activeElement) ? document.activeElement : null;
+    const keep = focused && focused.matches('input') ? [...ov.querySelectorAll('input')].indexOf(focused) : -1;
     ov.innerHTML = html; ui.ovHtml = html;
     const md = ov.querySelector('.modal');
     if (md && key !== ui.ovKey) md.classList.add('appear');
+    if (keep >= 0 && key === ui.ovKey) { const el = ov.querySelectorAll('input')[keep]; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
   }
   ui.ovKey = key;
   ov.classList.toggle('hidden', !html);
@@ -418,7 +568,7 @@ function toast(msg) {
 
 // ================================================================ the board
 function marksFor() {
-  if (!S) return [];
+  if (!S || !myTurn()) return [];
   if (ui.drag) return ui.drag.targets;
   if (S.phase === 'setup') return validTargets(S.setupPiece);
   if (S.pending && S.pending.type === 'bandit') return validTargets('bandit');
@@ -426,6 +576,7 @@ function marksFor() {
   return [];
 }
 function autoKind() {
+  if (!myTurn()) return null;
   if (S.phase === 'setup') return S.setupPiece;
   if (S.pending && S.pending.type === 'bandit') return 'bandit';
   if (S.pending && S.pending.type === 'roads') return 'road';
@@ -446,23 +597,170 @@ function renderBoard() {
 }
 
 function render() {
-  // No hand-over screen: when a turn ends the next player starts straight away.
-  if (S && S.phase === 'play' && S.awaitingHandoff) {
-    beginTurn();                                 // saves and calls render() again
-    const p = cur();
-    if (S.phase === 'play') toast(`<b style="color:${p.color}">${esc(p.name)}</b>'s turn · Round ${S.round}`);
-    return;
-  }
   renderTop(); renderDock(); renderCostCard(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
   layout();
   renderBoard();
-  if (S && S.lastSteal && S.lastSteal !== ui.seenSteal) {
-    ui.seenSteal = S.lastSteal;
-    const st = S.lastSteal;
-    if (st.res && st.by === S.current) toast(`${esc(S.players[st.by].name)}, you stole ${resIcon(st.res)} ${RES_INFO[st.res].name} from ${esc(S.players[st.from].name)}.`);
+  if (!S) return;
+  // a new turn: say whose it is
+  if (S.phase === 'play' && !S.awaitingHandoff && ui.seenTurn !== S.turn) {
+    ui.seenTurn = S.turn;
+    if (isOnline()) toast(myTurn() ? '🎲 <b>Your turn!</b>' : `${whoHtml(cur())}'s turn · Round ${S.round}`);
+    else toast(`${whoHtml(cur())}'s turn · Round ${S.round}`);
+  }
+  if (S.lastSteal && JSON.stringify(S.lastSteal) !== ui.seenSteal) {
+    ui.seenSteal = JSON.stringify(S.lastSteal);
+    const st = S.lastSteal, thief = S.players[st.by], victim = S.players[st.from];
+    if (st.res && st.by === meIdx()) toast(`${isOnline() ? 'You' : esc(thief.name) + ', you'} stole ${resIcon(st.res)} ${RES_INFO[st.res].name} from ${esc(victim.name)}.`);
+    else if (st.res && isOnline() && st.from === meIdx()) toast(`${whoHtml(thief)} stole your ${resIcon(st.res)} ${RES_INFO[st.res].name}.`);
   }
 }
 onChange = render;
+
+// ================================================================ dice
+function flashRoll(d) {
+  const sum = d[0] + d[1];
+  if (sum === 7 || !S) return;
+  const hit = GEO.hexes.filter(h => S.tiles[h.id].num === sum && h.id !== S.bandit).map(h => h.id);
+  const blocked = S.tiles[S.bandit].num === sum ? S.bandit : null;
+  Board3D.flash(hit, blocked);
+}
+function roll() {
+  if (!S || S.phase !== 'play' || !myTurn() || S.awaitingHandoff || S.rolled || S.pending || ui.rolling || ui.modal) return;
+  const d = [1 + rand(6), 1 + rand(6)];
+  ui.seenRoll = S.turn + ':' + (d[0] + d[1]);     // this device already shows this roll
+  ui.rolling = true; render();
+  let done = false;
+  const finish = () => {
+    if (done) return; done = true;
+    ui.rolling = false;
+    act(() => doRoll(d)).then(() => flashRoll(d));
+  };
+  Board3D.roll(d, finish);
+  setTimeout(finish, 2500);                        // in case the animation is paused (hidden tab)
+}
+// Another player rolled: show their dice tumbling here too.
+const rollKey = () => (S && S.lastRoll ? S.turn + ':' + S.lastRoll.sum : null);
+function remoteDice() {
+  const k = rollKey();
+  if (!k || k === ui.seenRoll) return;
+  ui.seenRoll = k;
+  if (ui.rolling) return;
+  if (document.hidden) return;                     // nobody is watching: skip the show
+  const d = S.dice.slice();
+  ui.rolling = true;
+  let done = false;
+  const finish = () => { if (done) return; done = true; ui.rolling = false; render(); flashRoll(d); };
+  Board3D.roll(d, finish);
+  setTimeout(finish, 2500);
+}
+
+// ================================================================ online rooms
+const ROOM_KEY = 'hexhold-room', NAME_KEY = 'hexhold-name';
+function myName() { return (ui.oname || '').trim().slice(0, 16); }
+
+// A new copy of the room arrived (from this device's own move, or someone else's).
+function adoptRoom(room) {
+  const o = ui.online;
+  if (!o) return;
+  o.room = room;
+  o.seat = room ? room.seats.findIndex(s => s.id === Net.myId) : -1;
+  if (room && room.status === 'playing' && room.S && o.seat >= 0) {
+    const prev = S;
+    S = room.S;
+    if (!prev || prev.seed !== S.seed) {           // a game we hadn't seen yet: set it up
+      applyHarbors();
+      ui.selected = null; ui.drag = null; ui.winnerClosed = false; ui.modal = ui.modal === 'menu' || ui.modal === 'rules' ? ui.modal : null;
+      ui.seenRoll = rollKey(); ui.seenTurn = null; ui.seenSteal = S.lastSteal ? JSON.stringify(S.lastSteal) : null;
+      ui.prevHand = null;
+      Board3D.resetView();
+    } else remoteDice();
+    if (ui.modal && ui.modal.type && !myTurn()) ui.modal = null;    // a trade/bank dialog left over from my turn
+  } else {
+    S = null;
+  }
+  render();
+}
+
+function onRoomValue(code, room) {
+  const o = ui.online;
+  if (!o || o.code !== code) return;
+  if (o.room === undefined) {                    // first look at the room
+    if (!room) { leaveRoom(`There is no room called ${code}. Check the code, or create a new room.`); return; }
+    const seated = room.seats.some(s => s.id === Net.myId);
+    if (!seated) {
+      if (room.status !== 'lobby') { leaveRoom(`The game in room ${code} has already started.`); return; }
+      if (room.seats.length >= 4) { leaveRoom(`Room ${code} is full (4 players).`); return; }
+      const name = myName() || `Player ${room.seats.length + 1}`;
+      // show the room first: Firebase may report the joined room while update() is still starting,
+      // and drawing the older copy after that would hide the new seat
+      adoptRoom(room);
+      Net.update(code, r => {
+        if (!r || r.status !== 'lobby' || r.seats.length >= 4 || r.seats.some(s => s.id === Net.myId)) return;
+        r.seats.push({ id: Net.myId, name });
+        return r;
+      }).then(res => { if (ui.online && ui.online.code === code && res.room) adoptRoom(res.room); }).catch(() => {});
+      return;
+    }
+  }
+  adoptRoom(room);
+}
+
+function enterRoom(code) {
+  if (ui.online) stopWatching();
+  ui.online = { code, room: undefined, seat: -1, unwatch: null };
+  ui.notice = ''; ui.modal = null; ui.drawer = null;
+  Net.store.setItem(ROOM_KEY, code);
+  localSave = false; S = null;
+  history.replaceState(null, '', roomLink(code));
+  ui.online.unwatch = Net.watch(code, room => onRoomValue(code, room));
+  render();
+}
+function stopWatching() { if (ui.online && ui.online.unwatch) ui.online.unwatch(); }
+
+function leaveRoom(notice) {
+  const o = ui.online;
+  if (!o) return;
+  // in the lobby, give the seat back (and hand over the host role). Keep watching until that is
+  // done: Firebase runs the change on its copy of the room, which it only keeps while watched.
+  if (o.room && o.room.status === 'lobby' && o.seat >= 0) {
+    const unwatch = o.unwatch;
+    Net.update(o.code, r => {
+      if (!r || r.status !== 'lobby') return;
+      r.seats = r.seats.filter(s => s.id !== Net.myId);
+      if (!r.seats.length) return null;              // last one out: the room is removed
+      if (r.host === Net.myId) r.host = r.seats[0].id;
+      return r;
+    }).catch(() => {}).then(() => unwatch && unwatch());
+    o.unwatch = null;
+  } else stopWatching();
+  ui.online = null; ui.notice = notice || ''; ui.modal = null; ui.drawer = null;
+  Net.store.removeItem(ROOM_KEY);
+  localSave = true; S = null;
+  const u = new URL(location.href); u.searchParams.delete('room'); history.replaceState(null, '', u.toString());
+  render();
+}
+
+function createRoom() {
+  const name = myName() || 'Player 1';
+  ui.oname = name; Net.store.setItem(NAME_KEY, name);
+  ui.notice = 'Creating a room…'; render();
+  Net.ready().then(async () => {
+    for (let tries = 0; tries < 6; tries++) {
+      const code = Net.newCode();
+      const res = await Net.update(code, cur => cur ? undefined : {
+        v: 1, code, status: 'lobby', host: Net.myId, seats: [{ id: Net.myId, name }], S: null, created: Date.now(),
+      });
+      if (res.committed) { enterRoom(code); return; }
+    }
+    throw new Error('no free room code');
+  }).catch(e => { ui.notice = 'Could not create a room: ' + (e.message || e); render(); });
+}
+function joinRoom(code) {
+  code = Net.cleanCode(code);
+  if (code.length !== 5) { ui.notice = 'A room code has 5 letters or digits.'; render(); return; }
+  if (myName()) Net.store.setItem(NAME_KEY, myName());
+  Net.ready().then(() => enterRoom(code)).catch(e => { ui.notice = 'Could not connect: ' + (e.message || e); render(); });
+}
 
 // ================================================================ drag & drop
 const ghost = $('ghost');
@@ -483,7 +781,7 @@ function endDrag() {
 }
 function overPanel(e) {
   const el = document.elementFromPoint(e.clientX, e.clientY);
-  return !!(el && el.closest('#dock, #topbar, #drawer, #tileCard, #viewBtns'));
+  return !!(el && el.closest('#dock, #topbar, #drawer, #tileCard, #costCard, #viewBtns'));
 }
 function updateHover(e) {
   const rect = $('board').getBoundingClientRect();
@@ -523,7 +821,7 @@ window.addEventListener('pointerup', e => {
   updateHover(e);
   const { kind, hover, overBoard } = ui.drag;
   endDrag();
-  if (hover) place(kind, hover);
+  if (hover) act(() => place(kind, hover));
   else if (overBoard) toast(dropHelp(kind));
 });
 window.addEventListener('pointercancel', () => { if (ui.drag) endDrag(); });
@@ -536,7 +834,7 @@ Board3D.onClick = (x, y) => {
   const kind = autoKind();
   if (kind) {                                   // click straight on a glowing spot
     const t = Board3D.nearest(x, y, validTargets(kind));
-    if (t) { place(kind, t); return; }
+    if (t) { act(() => place(kind, t)); return; }
   }
   const h = Board3D.hexAt(x, y);
   ui.selected = h === null || h === ui.selected ? null : h;
@@ -544,55 +842,72 @@ Board3D.onClick = (x, y) => {
 };
 
 // ================================================================ input
-function roll() {
-  if (!S || S.phase !== 'play' || S.awaitingHandoff || S.rolled || S.pending || ui.rolling || ui.modal) return;
-  const d = [1 + rand(6), 1 + rand(6)];
-  ui.rolling = true; render();
-  Board3D.roll(d, () => {
-    ui.rolling = false;
-    doRoll(d);
-    const sum = d[0] + d[1];
-    if (sum !== 7) {
-      const hit = GEO.hexes.filter(h => S.tiles[h.id].num === sum && h.id !== S.bandit).map(h => h.id);
-      const blocked = S.tiles[S.bandit].num === sum ? S.bandit : null;
-      Board3D.flash(hit, blocked);
-    }
-  });
-}
-
 const ACTIONS = {
   rules: () => { ui.prevModal = ui.modal; ui.modal = 'rules'; render(); },
   menu: () => { ui.modal = 'menu'; render(); },
+  music: () => { Music.toggle(); render(); },
   closeModal: () => { ui.modal = ui.modal === 'rules' && ui.prevModal === 'menu' ? 'menu' : null; ui.prevModal = null; render(); },
   setCount: d => { ui.count = +d.n; render(); },
   start: () => {
+    if (ui.online) leaveRoom();
     const names = [];
     for (let i = 0; i < ui.count; i++) names.push(ui.names[i].trim() || `Player ${i + 1}`);
-    ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null;
+    ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null; ui.notice = '';
     newGame(names);
     Board3D.resetView();
   },
-  continue: () => { S = loadSave(); applyHarbors(); ui.modal = null; ui.seenSteal = S.lastSteal; render(); },
+  continue: () => {
+    if (ui.online) leaveRoom();
+    S = loadSave(); applyHarbors(); ui.modal = null; ui.notice = '';
+    ui.seenSteal = S.lastSteal ? JSON.stringify(S.lastSteal) : null;
+    act(() => {});                                 // an old save may still wait at the hand-over screen
+  },
+  // online
+  createRoom,
+  joinRoom: () => joinRoom(ui.ocode),
+  leaveRoom: () => leaveRoom(),
+  copyLink: () => {
+    const link = roomLink(ui.online.code);
+    (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
+      .then(() => toast('Link copied. Paste it to your friends.'))
+      .catch(() => { const el = document.querySelector('[data-select]'); if (el) el.select(); toast('Select the link and copy it.'); });
+  },
+  startOnline: () => {
+    const code = ui.online.code;
+    Net.update(code, room => {
+      if (!room || room.status !== 'lobby' || room.host !== Net.myId || room.seats.length < 2) return;
+      const keep = S;
+      quiet = true;
+      try { newGame(room.seats.map(s => s.name)); room.S = S; } finally { quiet = false; S = keep; }
+      room.status = 'playing';
+      return room;
+    }).then(res => res.room && adoptRoom(res.room));
+  },
+  rematch: () => {
+    Net.update(ui.online.code, room => { if (!room || room.status !== 'playing') return; room.status = 'lobby'; room.S = null; return room; })
+      .then(res => res.room && adoptRoom(res.room));
+  },
+  // playing
   roll,
-  endTurn: () => { ui.selected = null; if (ui.drawer === 'cards') ui.drawer = null; endTurn(); },
+  endTurn: () => { ui.selected = null; if (ui.drawer === 'cards') ui.drawer = null; act(() => endTurn()); },
   drawer: d => { ui.drawer = ui.drawer === d.tab ? null : d.tab; render(); },
   closeDrawer: () => { ui.drawer = null; render(); },
   closeTile: () => { ui.selected = null; renderTileCard(); renderBoard(); },
   closeWinner: () => { ui.winnerClosed = true; render(); },
-  buyDev: () => { const t = buyDev(); if (t) toast(`You drew a <b>${DEV[t].name}</b> card.${t === 'vp' ? ' It counts toward your score right away.' : ' You can play it from your next turn.'}`); },
+  buyDev: () => act(() => buyDev()).then(t => { if (t) toast(`You drew a <b>${DEV[t].name}</b> card.${t === 'vp' ? ' It counts toward your score right away.' : ' You can play it from your next turn.'}`); }),
   playDev: d => {
     if (d.type === 'harvest') { ui.modal = { type: 'harvest', a: 'grain', b: 'ore' }; render(); }
     else if (d.type === 'monopoly') { ui.modal = { type: 'monopoly' }; render(); }
-    else { if (d.type === 'knight' || d.type === 'roads') ui.drawer = null; playDev(d.type); }
+    else { if (d.type === 'knight' || d.type === 'roads') ui.drawer = null; act(() => playDev(d.type)); }
   },
-  doHarvest: () => { const { a, b } = ui.modal; ui.modal = null; playDev('harvest', { a, b }); },
-  doMonopoly: d => { ui.modal = null; playDev('monopoly', { res: d.res }); },
+  doHarvest: () => { const { a, b } = ui.modal; ui.modal = null; act(() => playDev('harvest', { a, b })); },
+  doMonopoly: d => { ui.modal = null; act(() => playDev('monopoly', { res: d.res })); },
   openBank: () => {
     const p = cur();
     const give = RES.reduce((a, r) => (p.res[r] / rateFor(S.current, r) > p.res[a] / rateFor(S.current, a) ? r : a), 'timber');
     ui.modal = { type: 'bank', give, get: RES.find(r => r !== give) }; render();
   },
-  doBank: () => { bankTrade(ui.modal.give, ui.modal.get); },
+  doBank: () => { const { give, get } = ui.modal; act(() => bankTrade(give, get)); },
   openTrade: () => {
     const partner = S.players.findIndex((_, i) => i !== S.current);
     ui.modal = { type: 'trade', partner, give: emptyRes(), get: emptyRes(), confirming: false }; render();
@@ -605,12 +920,33 @@ const ACTIONS = {
   proposeTrade: () => {
     const m = ui.modal;
     if (!tradeValid(m.partner, m.give, m.get)) { m.note = `${S.players[m.partner].name} doesn't have those cards.`; render(); return; }
-    m.confirming = true; m.note = ''; render();
+    if (!isOnline()) { m.confirming = true; m.note = ''; render(); return; }
+    ui.modal = null;                               // online: the offer goes to the partner's device
+    act(() => {
+      if (!tradeValid(m.partner, m.give, m.get)) return false;
+      S.offer = { from: S.current, to: m.partner, give: m.give, get: m.get };
+      log(`${cur().name} offers ${S.players[m.partner].name} ${fmtRes(m.give)} for ${fmtRes(m.get)}.`);
+      return true;
+    });
   },
-  acceptTrade: () => { const m = ui.modal; ui.modal = null; playerTrade(m.partner, m.give, m.get); },
-  declineTrade: () => { const m = ui.modal; log(`${S.players[m.partner].name} declined ${cur().name}'s offer.`); m.confirming = false; save(); render(); },
-  doDiscard: () => { const d = ui.discard; ui.discard = null; discard(d.j, d.sel); },
-  steal: d => steal(+d.j),
+  acceptTrade: () => { const m = ui.modal; ui.modal = null; act(() => playerTrade(m.partner, m.give, m.get)); },
+  declineTrade: () => { const m = ui.modal; m.confirming = false; act(() => log(`${S.players[m.partner].name} declined ${cur().name}'s offer.`)); },
+  acceptOffer: () => act(() => {
+    const o = S.offer;
+    if (!o || o.to !== meIdx()) return false;
+    S.offer = null;
+    if (!playerTrade(o.to, o.give, o.get)) log('The trade fell through: the cards are no longer there.');
+    return true;
+  }),
+  declineOffer: () => act(() => {
+    const o = S.offer;
+    if (!o || o.to !== meIdx()) return;
+    S.offer = null;
+    log(`${S.players[o.to].name} declined ${S.players[o.from].name}'s offer.`);
+  }),
+  withdrawOffer: () => act(() => { if (S.offer && S.offer.from === meIdx()) S.offer = null; }),
+  doDiscard: () => { const d = ui.discard; ui.discard = null; act(() => discard(d.j, d.sel)); },
+  steal: d => act(() => steal(+d.j)),
   resetView: () => Board3D.resetView(),
   zoomIn: () => Board3D.zoomBy(0.8),
   zoomOut: () => Board3D.zoomBy(1.25),
@@ -628,15 +964,25 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('input', e => {
-  if (e.target.dataset.name !== undefined) ui.names[+e.target.dataset.name] = e.target.value;
+  const t = e.target;
+  if (t.dataset.name !== undefined) ui.names[+t.dataset.name] = t.value;
+  if (t.dataset.oname !== undefined) ui.oname = t.value;
+  if (t.dataset.volume !== undefined) { Music.setVolume(t.value); renderTop(); }
+  if (t.dataset.ocode !== undefined) {
+    ui.ocode = Net.cleanCode(t.value);
+    const b = document.querySelector('[data-act=joinRoom]');
+    if (b) b.classList.toggle('primary', !!ui.ocode);
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (ui.drag) { endDrag(); return; }
-    if (ui.modal && S && !(S.phase === 'play' && S.awaitingHandoff)) { ACTIONS.closeModal(); return; }
+    if (ui.modal && (S || ui.online) && !(ui.modal.confirming)) { ACTIONS.closeModal(); return; }
     if (ui.drawer) { ACTIONS.closeDrawer(); return; }
     if (ui.selected !== null) ACTIONS.closeTile();
   }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.ocode !== undefined) { ACTIONS.joinRoom(); return; }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.oname !== undefined) { ui.ocode ? ACTIONS.joinRoom() : createRoom(); return; }
   if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON') { e.preventDefault(); roll(); }
 });
 
@@ -651,4 +997,14 @@ window.addEventListener('resize', () => {
   else layout();
 });
 Board3D.resize();
+
+// Back into an online room? (a room link, or the room this device was last in)
+if (Net.available) {
+  ui.oname = Net.store.getItem(NAME_KEY) || '';
+  const linkRoom = Net.cleanCode(new URLSearchParams(location.search).get('room'));
+  const lastRoom = Net.store.getItem(ROOM_KEY);
+  if (lastRoom && (!linkRoom || linkRoom === lastRoom)) joinRoom(lastRoom);       // pick up where we left off
+  else if (linkRoom) { ui.ocode = linkRoom; ui.modal = 'menu'; ui.notice = `You're invited to room ${linkRoom}. Enter your name and press Join.`; }
+  Net.ready().then(() => Net.onConnection(c => { ui.connected = c; if (ui.online) renderTop(); })).catch(() => {});
+}
 render();

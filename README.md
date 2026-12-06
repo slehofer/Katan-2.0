@@ -1,10 +1,16 @@
 # Katan-2.0 — Hexhold
 
-A hot-seat island-settling board game for **2–4 players on one PC**. Roll for resources, build roads, villages and towns, trade, and be the first to **10 victory points**.
+An island-settling board game for **2–4 players**, either together on one PC or **online, each on their own device**. Roll for resources, build roads, villages and towns, trade, and be the first to **10 victory points**.
 
 The island is a real 3D model on a wooden table: raised tiles with forests, hills, pastures, fields, mountains and a desert, a framed sea with harbour docks, and 3D dice that roll in a tray. Drag the pieces from your supply onto the map. You can turn the map by dragging it and zoom with the mouse wheel.
 
-**Play online:** https://slehofer.github.io/Katan-2.0/
+**Play in your browser:** https://slehofer.github.io/Katan-2.0/
+
+## Online play
+
+In the menu, enter your name and press **Create a room**. Send the link (or the 5-letter code) to your friends; they enter their name and press **Join**. When everyone is in, the host presses **Start game**. Each device shows only its own hand, and you can only act on your own turn. Trade offers go to the other player's device, and after a 7 everyone with too many cards returns them at the same time. Closing or reloading the page is fine: open the link again and you get your seat back.
+
+Online play runs on a free [Firebase](https://firebase.google.com) Realtime Database. Its settings go in `config.js`; without them the game only offers play on one PC. For testing without Firebase, open the page with `?net=local`: then every tab of the same browser is a separate player.
 
 ## Play locally
 
@@ -49,4 +55,7 @@ The game saves itself in the browser, so you can close it and pick up again with
 - `style.css`: styling
 - `rules.js`: the board layout, the rules and the game state
 - `board3d.js`: the 3D table, island, pieces and dice (three.js)
-- `ui.js`: screen layout (player strip, bottom dock, side drawer, tile card), dialogs, drag and drop, and input
+- `ui.js`: screen layout (player strip, bottom dock, side drawer, cost card, tile card), dialogs, drag and drop, input and online rooms
+- `net.js`: online rooms (Firebase, or a local stand-in for testing)
+- `config.js`: the Firebase settings for online play
+- `music.js`: the background music, played live by the browser (no sound files); 🔊 in the top bar mutes it, the menu has a volume slider

@@ -57,6 +57,8 @@ const pips = n => (n ? 6 - Math.abs(7 - n) : 0);
 
 let S = null;          // the saved game state
 let onChange = () => {};  // set by the UI
+let quiet = false;          // true while a move is computed for the network: no saving, no redrawing
+let localSave = true;       // false in an online game: the room is the save
 
 // ================================================================ fixed board geometry
 // 19 land tiles (axial radius 2) and a ring of 18 sea tiles. Tiles are pointy-topped, radius 1.
@@ -147,7 +149,7 @@ function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } cat
 function loadSave() {
   try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && s.v === 3 ? s : null; } catch (e) { return null; }
 }
-function changed() { save(); onChange(); }
+function changed() { if (quiet) return; if (localSave) save(); onChange(); }
 
 // distance rule: a spot is free when it and every neighbouring spot are empty
 const spotFree = v => !buildingAt(v) && GEO.verts[v].adj.every(a => !buildingAt(a));
@@ -360,12 +362,12 @@ function produce(sum) {
 
 function discard(j, sel) {
   const pend = S.pending;
-  if (!pend || pend.type !== 'discard' || pend.queue[0] !== j) return false;
+  if (!pend || pend.type !== 'discard' || !pend.queue.includes(j)) return false;   // any order: online everyone discards at once
   const q = S.players[j];
   if (sumRes(sel) !== pend.need[j] || RES.some(r => (sel[r] || 0) > q.res[r] || (sel[r] || 0) < 0)) return false;
   payBank(q, sel);
   log(`${q.name} returned ${pend.need[j]} cards to the bank.`);
-  pend.queue.shift();
+  pend.queue = pend.queue.filter(x => x !== j);
   if (!pend.queue.length) S.pending = { type: 'bandit', from: 'seven' };
   changed();
   return true;
@@ -404,6 +406,7 @@ function endTurn() {
   S.turn++;
   if (S.current === 0) S.round++;
   S.rolled = false; S.devPlayed = false; S.awaitingHandoff = true; S.lastRoll = null;
+  S.offer = null;
   changed();
 }
 
