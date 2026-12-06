@@ -632,7 +632,7 @@ function soundSnap() {
 function playSounds() {
   const now = soundSnap(), was = ui.sound;
   ui.sound = now;
-  if (!was || was.seed !== now.seed) return;
+  if (!was || was.seed !== now.seed) { Board3D.celebrate(false); return; }
   if (now.towns > was.towns) Music.sfx('town');
   else if (now.villages > was.villages) Music.sfx('village');
   if (now.roads > was.roads) Music.sfx('road');
@@ -644,7 +644,7 @@ function playSounds() {
     if (/ stole /.test(fresh)) Music.sfx('steal');
     if (/ now has the /.test(fresh)) Music.sfx('award');
   }
-  if (now.phase === 'over' && was.phase !== 'over') Music.sfx('win');
+  if (now.phase === 'over' && was.phase !== 'over') { Music.sfx('win'); celebrate(); }
 }
 
 // ================================================================ dice
@@ -654,6 +654,78 @@ function flashRoll(d) {
   const hit = GEO.hexes.filter(h => S.tiles[h.id].num === sum && h.id !== S.bandit).map(h => h.id);
   const blocked = S.tiles[S.bandit].num === sum ? S.bandit : null;
   Board3D.flash(hit, blocked);
+  flyGains(sum);
+}
+
+// The resource cards a roll paid out fly from their tiles to whoever earned them: into the hand
+// shown in the dock, or to the player's chip at the top.
+const REDUCE_MOTION = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function flyGains(sum) {
+  const lr = S && S.lastRoll;
+  if (!lr || !lr.gains || lr.sum !== sum || REDUCE_MOTION || document.hidden || !Board3D.ok) return;
+  const handOwner = isOnline() ? meIdx() : S.current;
+  let k = 0;
+  for (const [js, g] of Object.entries(lr.gains)) {
+    const j = +js;
+    for (const r of RES) {
+      if (!g[r]) continue;
+      const from = GEO.hexes.filter(h => h.id !== S.bandit && S.tiles[h.id].num === sum && TERRAIN[S.tiles[h.id].terrain].res === r
+        && h.verts.some(v => S.buildings[v] && S.buildings[v].owner === j));
+      if (!from.length) continue;
+      const dockCard = j === handOwner && document.querySelector(`#dock .rcard.r-${r}`);
+      const chip = document.querySelectorAll('#topbar .chip')[j];
+      const target = [dockCard, chip].find(el => el && el.getClientRects().length);
+      if (!target) continue;
+      for (let n = 0; n < g[r]; n++) flyCard(r, Board3D.screenOf({ type: 'h', id: from[n % from.length].id }), target, k++ * 110);
+    }
+  }
+}
+function flyCard(r, [x0, y0], target, delay) {
+  const el = document.createElement('div');
+  el.className = `flyCard r-${r}`;
+  el.textContent = resIcon(r);
+  document.body.appendChild(el);
+  const tr = target.getBoundingClientRect(), x1 = tr.left + tr.width / 2, y1 = tr.top + tr.height / 2;
+  const mx = (x0 + x1) / 2 + (x1 > x0 ? -1 : 1) * 40, my = Math.min(y0, y1) - 70;   // a curve up and over
+  const at = (x, y, s, o) => ({ transform: `translate(${x - 17}px, ${y - 23}px) scale(${s})`, opacity: o });
+  const a = el.animate([at(x0, y0, 0.4, 0), at(x0, y0 - 18, 1.05, 1), at(mx, my, 1, 1), at(x1, y1, 0.55, 0.9)],
+    { duration: 900, delay, easing: 'cubic-bezier(.45,.05,.4,1)', fill: 'both' });
+  a.onfinish = () => { el.remove(); target.classList.remove('caught'); void target.offsetWidth; target.classList.add('caught'); };
+  a.oncancel = () => el.remove();
+}
+
+// A win: confetti in the players' colours, and the camera slowly circles the island.
+function celebrate() {
+  Board3D.celebrate(true);
+  if (REDUCE_MOTION) return;
+  const cv = document.createElement('canvas');
+  cv.className = 'confetti';
+  document.body.appendChild(cv);
+  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  const colors = [...S.players.map(p => p.color), '#ffd54a', '#fff3c4'];
+  const bits = Array.from({ length: Math.min(220, Math.round(W * H / 6000)) }, (_, i) => ({
+    x: W * (i % 2 ? 0.15 : 0.85) + (Math.random() - 0.5) * 80, y: H * 0.75,
+    vx: (i % 2 ? 1 : -1) * (2 + Math.random() * 6), vy: -(9 + Math.random() * 9),
+    w: 6 + Math.random() * 6, h: 3 + Math.random() * 4, a: Math.random() * 6, va: (Math.random() - 0.5) * 0.4,
+    c: colors[i % colors.length],
+  }));
+  const t0 = performance.now();
+  (function frame(now) {
+    const t = now - t0;
+    g.clearRect(0, 0, W, H);
+    for (const b of bits) {
+      b.vy += 0.28; b.vx *= 0.99; b.vy = Math.min(b.vy, 4.5);
+      b.x += b.vx + Math.sin((t + b.a * 400) / 300) * 0.6; b.y += b.vy; b.a += b.va;
+      g.save(); g.translate(b.x, b.y); g.rotate(b.a); g.scale(1, Math.cos(t / 120 + b.a));
+      g.globalAlpha = Math.max(0, Math.min(1, (5200 - t) / 900));
+      g.fillStyle = b.c; g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+      g.restore();
+    }
+    if (t < 5200) requestAnimationFrame(frame); else cv.remove();
+  })(t0);
 }
 function roll() {
   if (!S || S.phase !== 'play' || !myTurn() || S.awaitingHandoff || S.rolled || S.pending || ui.rolling || ui.modal) return;
@@ -887,8 +959,8 @@ const ACTIONS = {
     const names = [];
     for (let i = 0; i < ui.count; i++) names.push(ui.names[i].trim() || `Player ${i + 1}`);
     ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null; ui.notice = '';
+    Board3D.resetView();                           // before the new island is drawn, so its fly-over can play
     newGame(names);
-    Board3D.resetView();
   },
   continue: () => {
     if (ui.online) leaveRoom();

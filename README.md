@@ -54,7 +54,7 @@ The game saves itself in the browser, so you can close it and pick up again with
 - `index.html`: page layout
 - `style.css`: styling
 - `rules.js`: the board layout, the rules and the game state
-- `board3d.js`: the 3D table, island, pieces and dice (three.js)
+- `board3d.js`: the 3D table, island, pieces and dice (three.js), and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start
 - `ui.js`: screen layout (player strip, bottom dock, side drawer, cost card, tile card), dialogs, drag and drop, input and online rooms
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
