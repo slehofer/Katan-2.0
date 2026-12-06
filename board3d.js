@@ -5,9 +5,9 @@ const Board3D = (() => {
   const TOP = 0.2;            // height of a tile's top surface
   const SEA_Y = 0.035;
   const FRAME_IN = 6.55, FRAME_OUT = 7.35;
-  let renderer, scene, camera, canvas, trayEl;
+  let renderer, scene, camera, canvas;
   let islandGroup, pieceGroup, markGroup, fxGroup;
-  let diceScene, diceCam, dice = [];
+  const dice = [];             // { body, mesh }: the body moves, the mesh inside it turns the faces
   let waterTex, glintTex;
   let trayGroup, hemiLight, sunLight, fillLight, waterMat, shoreMat;
   let boardScale = 1;         // the frame, sea and boats grow for the big island
@@ -194,9 +194,9 @@ const Board3D = (() => {
   }
 
   // ------------------------------------------------------------ setup
-  function init(cv, tray) {
+  function init(cv) {
     if (typeof THREE === 'undefined') return false;
-    canvas = cv; trayEl = tray;
+    canvas = cv;
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     } catch (e) { return false; }
@@ -220,7 +220,7 @@ const Board3D = (() => {
     sun.position.set(-8.5, 11.5, 6.5);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 40 });
+    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 44 });
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
     scene.add(sun);
     const fill = fillLight = new THREE.DirectionalLight('#9db6ff', 0.4);
@@ -361,8 +361,9 @@ const Board3D = (() => {
   function setScale(k) {
     if (k === boardScale) return;
     boardScale = k;
+    diceShown = '';                              // the dice move out with the bigger frame
     trayGroup.scale.set(k, 1, k);
-    const c = sunLight.shadow.camera, r = 10 * k;
+    const c = sunLight.shadow.camera, r = 12 * k;
     Object.assign(c, { left: -r, right: r, top: r, bottom: -r });
     c.updateProjectionMatrix();
     view.dist = fitDist();
@@ -1057,73 +1058,280 @@ const Board3D = (() => {
     if (blocked !== null && blocked !== undefined) add(blocked, '#ff4a3a');
   }
 
-  // ------------------------------------------------------------ dice (rendered into the tray in the corner)
+  // ------------------------------------------------------------ dice: thrown onto the table beside the board
+  // Two rounded dice with sunken pips. A throw is worked out first with a small rigid-body
+  // simulation (bouncing off the table and the board's frame, and off each other), then played
+  // back. The faces are turned inside each die so that the side that ends up on top is the
+  // number the game rolled.
+  const DIE = 0.52, DIE_H = DIE / 2, TABLE_Y = -0.32;
   const FACE_NORMAL = { 1: [0, 1, 0], 6: [0, -1, 0], 2: [1, 0, 0], 5: [-1, 0, 0], 3: [0, 0, 1], 4: [0, 0, -1] };
   const PIP_POS = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]], 5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] };
-  let REST = [];
-  function buildDice() {
-    REST = [new THREE.Vector3(-0.42, 0.25, 0.05), new THREE.Vector3(0.45, 0.25, -0.08)];
-    diceScene = new THREE.Scene();
-    diceScene.background = new THREE.Color('#1f4a2c');
-    diceCam = new THREE.PerspectiveCamera(32, 1.6, 0.1, 30);
-    diceCam.position.set(0, 3.3, 2.3); diceCam.lookAt(0, 0, 0.05);
-    diceScene.add(new THREE.HemisphereLight('#ffffff', '#30402a', 1.1));
-    const l = new THREE.DirectionalLight('#fff2dc', 2.2); l.position.set(-2, 5, 3); diceScene.add(l);
-    const felt = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), new THREE.MeshStandardMaterial({
-      roughness: 1,
-      map: canvasTex(256, (g, s) => { g.fillStyle = '#2a6338'; g.fillRect(0, 0, s, s); speckle(g, s, ['#245832', '#2f6e3e', '#1f4f2c'], 3000, 0.5, 2, 0.6, mulberry(4)); }, 4),
-    }));
-    felt.rotation.x = -Math.PI / 2; diceScene.add(felt);
-    const faces = [2, 5, 1, 6, 3, 4].map(n => new THREE.MeshStandardMaterial({
-      roughness: 0.35,
-      map: canvasTex(128, (g, s) => {
-        const grd = g.createRadialGradient(s / 2, s / 2, s * 0.2, s / 2, s / 2, s * 0.75);
-        grd.addColorStop(0, '#fbf7ee'); grd.addColorStop(1, '#d9cfb8');
-        g.fillStyle = grd; g.fillRect(0, 0, s, s);
-        g.fillStyle = n === 1 ? '#a3261d' : '#1f1a16';
-        for (const [cx, cy] of PIP_POS[n]) { g.beginPath(); g.arc(s * (0.25 + cx * 0.25), s * (0.25 + cy * 0.25), n === 1 ? 15 : 10.5, 0, Math.PI * 2); g.fill(); }
-      }),
-    }));
-    for (let k = 0; k < 2; k++) {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), faces);
-      d.position.copy(REST[k]);
-      diceScene.add(d); dice.push(d);
+  const UP = new THREE.Vector3(0, 1, 0);
+  let diceGroup, diceShown = '';
+  // a cube with rounded edges: most of the vertices sit in the narrow rounded band
+  function roundedBoxGeo(size, r) {
+    const seg = 10, h = size / 2 - r;
+    const remap = k => (k <= 3 ? -size / 2 + (k / 3) * r : k >= 7 ? h + ((k - 7) / 3) * r : -h + ((k - 3) / 4) * 2 * h);
+    const remap01 = u => (remap(Math.round(u * seg)) + size / 2) / size;
+    const g = new THREE.BoxGeometry(size, size, size, seg, seg, seg);
+    const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+    const v = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
+    const toK = x => Math.round((x + size / 2) / size * seg);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      v.set(remap(toK(v.x)), remap(toK(v.y)), remap(toK(v.z)));
+      c.set(Math.max(-h, Math.min(h, v.x)), Math.max(-h, Math.min(h, v.y)), Math.max(-h, Math.min(h, v.z)));
+      d.subVectors(v, c);
+      if (d.lengthSq() > 1e-12) { d.normalize(); v.copy(c).addScaledVector(d, r); nor.setXYZ(i, d.x, d.y, d.z); }
+      pos.setXYZ(i, v.x, v.y, v.z);
+      uv.setXY(i, remap01(uv.getX(i)), remap01(uv.getY(i)));
     }
-    showDice([3, 4]);
+    return g;
   }
-  function faceQuat(n, yaw) {
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...FACE_NORMAL[n]), new THREE.Vector3(0, 1, 0));
-    return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiply(q);
+  function dieFaces(body, pip, rim) {
+    return [2, 5, 1, 6, 3, 4].map(n => {
+      const draw = bump => (g, s) => {
+        g.fillStyle = bump ? '#ffffff' : body; g.fillRect(0, 0, s, s);
+        if (!bump) {                                 // a faint sheen, lighter in the middle of the face
+          const grd = g.createRadialGradient(s * .45, s * .4, s * .05, s / 2, s / 2, s * .75);
+          grd.addColorStop(0, 'rgba(255,255,255,0.10)'); grd.addColorStop(1, 'rgba(0,0,0,0.10)');
+          g.fillStyle = grd; g.fillRect(0, 0, s, s);
+        }
+        const pr = s * (n === 1 ? 0.105 : 0.082);
+        for (const [cx, cy] of PIP_POS[n]) {
+          const x = s * (0.25 + cx * 0.25), y = s * (0.25 + cy * 0.25);
+          if (bump) {                                // a dish: deepest in the middle
+            const grd = g.createRadialGradient(x, y, 0, x, y, pr * 1.08);
+            grd.addColorStop(0, '#000'); grd.addColorStop(0.75, '#333'); grd.addColorStop(1, '#fff');
+            g.fillStyle = grd;
+          } else {
+            const grd = g.createRadialGradient(x - pr * .25, y - pr * .3, pr * .1, x, y, pr);
+            grd.addColorStop(0, pip[0]); grd.addColorStop(1, pip[1]);
+            g.fillStyle = grd;
+          }
+          g.beginPath(); g.arc(x, y, pr, 0, Math.PI * 2); g.fill();
+          if (!bump) {                               // the lit lower rim of the hollow
+            g.strokeStyle = rim; g.lineWidth = s * 0.012;
+            g.beginPath(); g.arc(x, y, pr * 0.93, Math.PI * 0.05, Math.PI * 0.95); g.stroke();
+          }
+        }
+      };
+      const map = canvasTex(256, draw(false)); map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+      const bumpMap = canvasTex(256, draw(true)); bumpMap.colorSpace = THREE.NoColorSpace; bumpMap.wrapS = bumpMap.wrapT = THREE.ClampToEdgeWrapping;
+      return new THREE.MeshPhysicalMaterial({ map, bumpMap, bumpScale: 2.2, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.18 });
+    });
   }
+  function buildDice() {
+    diceGroup = new THREE.Group();
+    diceGroup.visible = false;
+    scene.add(diceGroup);
+    const geo = roundedBoxGeo(DIE, DIE * 0.14);
+    const looks = [dieFaces('#f4eee0', ['#1b1714', '#3a332c'], 'rgba(255,255,255,0.55)'),
+      dieFaces('#a3161c', ['#fbf6ea', '#d9d0bd'], 'rgba(60,0,0,0.6)')];
+    for (let k = 0; k < 2; k++) {
+      const body = new THREE.Group(), m = new THREE.Mesh(geo, looks[k]);
+      m.castShadow = true; m.receiveShadow = true;
+      body.add(m); diceGroup.add(body);
+      dice.push({ body, mesh: m });
+    }
+  }
+  // the local direction of face n, and a turn of the faces that puts face n where "local" points
+  const faceVec = n => new THREE.Vector3(...FACE_NORMAL[n]);
+  function faceTurn(n, local) { return new THREE.Quaternion().setFromUnitVectors(faceVec(n), local); }
+  // which of the body's six sides points most nearly up
+  function upSide(q) {
+    let best = null, by = -2;
+    for (const n of [1, 2, 3, 4, 5, 6]) { const w = faceVec(n).applyQuaternion(q); if (w.y > by) { by = w.y; best = n; } }
+    return best;
+  }
+
+  // Where on the table the dice should land: beside the frame, in a part of the screen that the
+  // panels leave free. Directions are taken from the camera: right, left, the far side, near corners.
+  function diceSpot() {
+    // during the opening fly-over, judge from where the camera is heading
+    if (!introAnim) return spotFromView();
+    const keep = { theta: view.theta, phi: view.phi, zoom: view.zoom };
+    Object.assign(view, introAnim.to); updateCamera();
+    try { return spotFromView(); } finally { Object.assign(view, keep); updateCamera(); }
+  }
+  function spotFromView() {
+    const right = new THREE.Vector3(Math.cos(view.theta), 0, -Math.sin(view.theta));
+    const toCam = new THREE.Vector3(Math.sin(view.theta), 0, Math.cos(view.theta));
+    const free = { x0: insets.left + 24, x1: W - insets.right - 24, y0: insets.top + 24, y1: H - insets.bottom - 24 };
+    const A = FRAME_OUT * boardScale * Math.cos(Math.PI / 6);
+    let best = null, bestBad = Infinity;
+    camera.updateMatrixWorld();
+    for (const deg of [0, 18, -18, 180, 162, 198, 40, 140, -90, -65, -115]) {
+      const a = deg * Math.PI / 180;
+      const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(toCam, Math.sin(a));
+      // just outside the frame in that direction (its sides are nearer than its corners)
+      let m = 0;
+      for (let i = 0; i < 6; i++) { const b = Math.PI / 6 + i * Math.PI / 3; m = Math.max(m, dir.x * Math.cos(b) + dir.z * Math.sin(b)); }
+      const at = dir.clone().multiplyScalar(A / m + 0.85).setY(TABLE_Y);
+      const [x, y] = toScreen(at);
+      const bad = Math.max(0, free.x0 - x) + Math.max(0, x - free.x1) + Math.max(0, free.y0 - y) + Math.max(0, y - free.y1);
+      if (bad === 0) return { at, dir, toCam };
+      if (bad < bestBad) { bestBad = bad; best = { at, dir, toCam }; }
+    }
+    return best;
+  }
+
+  // ---- the throw, worked out ahead of time
+  const DT = 1 / 120, GRAV = 55, MAX_T = 2.6;
+  const INV_I = 6 / (DIE * DIE);                     // a solid cube of mass 1: I = size² / 6 about any axis
+  const CORNERS = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) CORNERS.push(new THREE.Vector3(x, y, z).multiplyScalar(DIE_H * 0.94));
+  function frameWall(p) {                            // the nearest side of the hexagonal frame, from outside
+    const A = FRAME_OUT * boardScale * Math.cos(Math.PI / 6);
+    let n = null, dmax = -Infinity;
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 6 + i * Math.PI / 3, nx = Math.cos(a), nz = Math.sin(a), d = p.x * nx + p.z * nz;
+      if (d > dmax) { dmax = d; n = new THREE.Vector3(nx, 0, nz); }
+    }
+    return { n, gap: dmax - A };
+  }
+  function simulate(spot) {
+    const side = spot.dir.clone().cross(UP).normalize();
+    const bodies = [0, 1].map(k => {
+      const off = (k ? 1 : -1) * (0.32 + Math.random() * 0.12);
+      const p = spot.at.clone().addScaledVector(spot.dir, 2.9 + Math.random() * 0.5).addScaledVector(side, off).addScaledVector(spot.toCam, 0.5);
+      p.y = TABLE_Y + 1.3 + Math.random() * 0.5;
+      const aim = spot.at.clone().addScaledVector(side, off * 0.6 + (Math.random() - 0.5) * 0.6);
+      const v = aim.sub(p).setY(0).normalize().multiplyScalar(8 + Math.random() * 3);
+      v.y = 1 + Math.random() * 1.5;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3));
+      const w = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(20 + Math.random() * 12);
+      return { p, v, q, w, still: 0, frames: [] };
+    });
+    const hits = [];
+    const r = new THREE.Vector3(), vel = new THREE.Vector3(), tmp = new THREE.Vector3(), wq = new THREE.Quaternion();
+    const impulse = (b, at, J) => { b.v.add(J); b.w.addScaledVector(tmp.crossVectors(at, J), INV_I); };
+    let t = 0;
+    for (; t < MAX_T; t += DT) {
+      const late = t > 1.2 ? 1 + (t - 1.2) * 5 : 1;   // a die still wobbling at the end is calmed down
+      for (const b of bodies) {
+        if (b.asleep) continue;
+        b.v.y -= GRAV * DT;
+        b.p.addScaledVector(b.v, DT);
+        wq.set(b.w.x * DT / 2, b.w.y * DT / 2, b.w.z * DT / 2, 0).multiply(b.q);
+        b.q.set(b.q.x + wq.x, b.q.y + wq.y, b.q.z + wq.z, b.q.w + wq.w).normalize();
+        // the table
+        let depth = 0, touching = 0, flat = 0;
+        for (const c0 of CORNERS) {
+          r.copy(c0).applyQuaternion(b.q);
+          const cy = b.p.y + r.y;
+          if (cy < TABLE_Y + 0.006) flat++;
+          if (cy >= TABLE_Y) continue;
+          touching++;
+          depth = Math.max(depth, TABLE_Y - cy);
+          vel.crossVectors(b.w, r).add(b.v);
+          if (vel.y >= 0) continue;
+          if (vel.y < -2.5) hits.push({ t, v: Math.min(1, -vel.y / 12) });
+          const e = vel.y < -1.2 ? 0.38 : 0;
+          const rn = tmp.crossVectors(r, UP).lengthSq();
+          const j = -(1 + e) * vel.y / (1 + INV_I * rn);
+          impulse(b, r, new THREE.Vector3(0, j, 0));
+          vel.crossVectors(b.w, r).add(b.v);
+          const vt = new THREE.Vector3(vel.x, 0, vel.z), sp = vt.length();
+          if (sp > 1e-5) {
+            vt.divideScalar(sp);
+            const rt = tmp.crossVectors(r, vt).lengthSq();
+            const jt = Math.min(0.4 * j, sp / (1 + INV_I * rt));
+            impulse(b, r, vt.multiplyScalar(-jt));
+          }
+        }
+        if (depth) b.p.y += depth;
+        if (touching) { b.w.multiplyScalar(1 - Math.min(0.9, 1.6 * late * DT)); b.v.x *= 1 - Math.min(0.9, 0.9 * late * DT); b.v.z *= 1 - Math.min(0.9, 0.9 * late * DT); }
+        // the frame of the board
+        const fw = frameWall(b.p), reach = DIE_H * 1.15;
+        if (fw.gap < reach && b.p.y < TABLE_Y + 0.62 + DIE_H) {
+          b.p.addScaledVector(fw.n, reach - fw.gap);
+          const vn = b.v.dot(fw.n);
+          if (vn < 0) {
+            b.v.addScaledVector(fw.n, -1.45 * vn);
+            b.w.add(tmp.crossVectors(fw.n, UP).multiplyScalar(vn * 2.5));
+            if (vn < -2) hits.push({ t, v: Math.min(1, -vn / 10) });
+          }
+        }
+        // lying flat and hardly moving: it goes to sleep (no more tiny jitter on the table)
+        b.still = flat >= 4 && b.v.length() < 0.2 && b.w.length() < 0.8 ? b.still + 1 : 0;
+        if (b.still > 8) { b.asleep = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); }
+      }
+      // the two dice against each other (as balls: they only meet briefly)
+      const [a, c] = bodies, dvec = tmp.subVectors(c.p, a.p), dist = dvec.length(), min = DIE * 1.08;
+      if (dist < min && dist > 1e-6) {
+        const n = dvec.divideScalar(dist).clone();
+        a.p.addScaledVector(n, -(min - dist) / 2); c.p.addScaledVector(n, (min - dist) / 2);
+        const rel = c.v.clone().sub(a.v).dot(n);
+        if (rel < 0) {
+          a.v.addScaledVector(n, rel * 0.75); c.v.addScaledVector(n, -rel * 0.75);
+          a.asleep = c.asleep = false; a.still = c.still = 0;
+          if (rel < -1.5) hits.push({ t, v: Math.min(1, -rel / 10) });
+        }
+      }
+      for (const b of bodies) b.frames.push([b.p.clone(), b.q.clone()]);
+      if (bodies.every(b => b.asleep)) break;
+    }
+    // settle exactly flat on the table over the last few frames
+    for (const b of bodies) {
+      const last = b.frames[b.frames.length - 1], up = upSide(last[1]);
+      const flat = new THREE.Quaternion().setFromUnitVectors(faceVec(up).applyQuaternion(last[1]), UP).multiply(last[1]);
+      const N = Math.min(14, b.frames.length);
+      for (let i = 0; i < N; i++) {
+        const f = b.frames[b.frames.length - N + i], s = (i + 1) / N;
+        f[1].slerp(flat, s);
+        f[0].y += (TABLE_Y + DIE_H - f[0].y) * s;
+      }
+      b.up = up;
+    }
+    return { bodies, hits, dur: bodies[0].frames.length * DT * 1000 };
+  }
+
+  // show a roll lying on the table (when loading a game, or a roll that happened elsewhere unseen)
   function showDice(d) {
     if (!dice.length || diceAnim) return;
-    d.forEach((n, k) => { dice[k].quaternion.copy(faceQuat(n, k ? -0.35 : 0.25)); dice[k].position.copy(REST[k]); });
+    if (!d) { diceGroup.visible = false; return; }
+    diceGroup.visible = true;
+    const key = d.join(',');
+    if (key === diceShown) return;
+    diceShown = key;
+    const spot = diceSpot();
+    const side = spot.dir.clone().cross(UP).normalize();
+    d.forEach((n, k) => {
+      const { body, mesh: m } = dice[k];
+      body.position.copy(spot.at).addScaledVector(side, (k ? 1 : -1) * 0.42).addScaledVector(spot.dir, k ? 0.15 : -0.1);
+      body.position.y = TABLE_Y + DIE_H;
+      body.quaternion.setFromAxisAngle(UP, Math.random() * Math.PI * 2);
+      m.quaternion.copy(faceTurn(n, faceVec(1)));
+    });
   }
   function roll(d, done) {
     if (!api.ok) { done(); return; }
-    const parts = d.map((n, k) => {
-      const end = REST[k].clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.25, 0, (Math.random() - 0.5) * 0.3));
-      return {
-        start: new THREE.Vector3(-1.9, 0.9, k ? -0.35 : 0.35), end,
-        q: faceQuat(n, (Math.random() - 0.5) * 1.2),
-        axis: new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.4, Math.random() - 0.5).normalize(),
-        spin: 9 + Math.random() * 6,
-      };
-    });
-    diceAnim = { t0: performance.now(), dur: 1150, parts, done };
+    const spot = diceSpot();
+    const sim = simulate(spot);
+    sim.bodies.forEach((b, k) => dice[k].mesh.quaternion.copy(faceTurn(d[k], faceVec(b.up))));
+    diceGroup.visible = true;
+    diceShown = d.join(',');
+    diceAnim = { t0: performance.now(), sim, done, hit: 0 };
+    stepDice(diceAnim.t0);
   }
   function stepDice(now) {
     if (!diceAnim) return;
-    const t = Math.min(1, (now - diceAnim.t0) / diceAnim.dur);
-    const ease = 1 - Math.pow(1 - t, 3);
-    diceAnim.parts.forEach((p, k) => {
-      const d = dice[k];
-      d.position.lerpVectors(p.start, p.end, ease);
-      d.position.y = 0.25 + 0.85 * Math.pow(1 - t, 2) * Math.abs(Math.cos(t * Math.PI * 2.6));
-      const spin = new THREE.Quaternion().setFromAxisAngle(p.axis, p.spin * Math.pow(1 - t, 2));
-      d.quaternion.copy(spin.multiply(p.q));
-    });
-    if (t >= 1) { const cb = diceAnim.done; diceAnim = null; cb(); }
+    const { sim } = diceAnim, t = now - diceAnim.t0;
+    const i = Math.min(sim.bodies[0].frames.length - 1, Math.floor(t / (DT * 1000)));
+    sim.bodies.forEach((b, k) => { const [p, q] = b.frames[i]; dice[k].body.position.copy(p); dice[k].body.quaternion.copy(q); });
+    while (diceAnim.hit < sim.hits.length && sim.hits[diceAnim.hit].t * 1000 <= t) {
+      const h = sim.hits[diceAnim.hit++];
+      if (api.onDiceHit) api.onDiceHit(h.v);
+    }
+    if (t >= sim.dur) { const cb = diceAnim.done; diceAnim = null; cb(); }
+  }
+  // where the dice lie on screen (CSS pixels from the canvas' corner), for the result label
+  function diceScreen() {
+    if (!dice.length || !diceGroup.visible) return null;
+    const mid = dice[0].body.position.clone().add(dice[1].body.position).multiplyScalar(0.5);
+    mid.y += DIE;
+    return toScreen(mid);
   }
 
   // ------------------------------------------------------------ camera & input
@@ -1138,8 +1346,10 @@ const Board3D = (() => {
     const m = 0.03;
     const xMin = -1 + 2 * insets.left / W + m, xMax = 1 - 2 * insets.right / W - m;
     const yMin = -1 + 2 * insets.bottom / H + m, yMax = 1 - 2 * insets.top / H - m;
-    const keepZoom = view.zoom;
+    // fitted for where the camera is heading: not the steep angle of the opening fly-over
+    const keep = { zoom: view.zoom, theta: view.theta, phi: view.phi };
     view.zoom = 1;
+    if (introAnim) { view.theta = introAnim.to.theta; view.phi = introAnim.to.phi; }
     let lo = 2, hi = 160;
     for (let k = 0; k < 32; k++) {
       view.dist = (lo + hi) / 2;
@@ -1151,7 +1361,7 @@ const Board3D = (() => {
       });
       if (fits) hi = view.dist; else lo = view.dist;
     }
-    view.zoom = keepZoom;
+    Object.assign(view, keep);
     return hi;
   }
   const ZOOM_MIN = 0.3, ZOOM_MAX = 1.8;
@@ -1311,16 +1521,6 @@ const Board3D = (() => {
     renderer.setViewport(0, 0, W, H);
     renderer.clear();
     renderer.render(scene, camera);
-    if (trayEl && trayEl.getClientRects().length) {   // shown (offsetParent is null for fixed elements)
-      const cr = canvas.getBoundingClientRect(), tr = trayEl.getBoundingClientRect();
-      const x = tr.left - cr.left, w = tr.width, h = tr.height, y = cr.bottom - tr.bottom;
-      diceCam.aspect = w / h; diceCam.updateProjectionMatrix();
-      renderer.setScissorTest(true);
-      renderer.setScissor(x, y, w, h); renderer.setViewport(x, y, w, h);
-      renderer.clear();
-      renderer.render(diceScene, diceCam);
-      renderer.setScissorTest(false);
-    }
   }
 
   // where a board spot is on the page, in CSS pixels
@@ -1333,8 +1533,9 @@ const Board3D = (() => {
       smoke: life.smoke.length, chimneys: life.chimneys.length, rings: life.rings.length, foam: life.foam.length, sway: life.sway.length, gulls: life.gulls.length, boats: life.boats.length,
       intro: !!introAnim, shake: life.shake, celebrating: !!api.celebrating,
       world: { ...world }, scale: boardScale, hexes: GEO.hexes.length, rain: rain ? rain.geometry.drawRange.count / 2 : 0, flakes: flakes ? flakes.geometry.drawRange.count : 0,
-      fog: +wCur.fog.toFixed(2), snow: snowMaterial ? +snowMaterial.opacity.toFixed(2) : 0, sunI: +sunLight.intensity.toFixed(2), vents: life.vents.length, leaves: leaves.size };
+      fog: +wCur.fog.toFixed(2), snow: snowMaterial ? +snowMaterial.opacity.toFixed(2) : 0, sunI: +sunLight.intensity.toFixed(2), vents: life.vents.length, leaves: leaves.size,
+      dice: diceGroup.visible ? dice.map(d => ({ up: upSide(d.body.quaternion.clone().multiply(d.mesh.quaternion)), y: +d.body.position.y.toFixed(3), r: +Math.hypot(d.body.position.x, d.body.position.z).toFixed(2) })) : null, rolling: !!diceAnim };
   }
 
-  return Object.assign(api, { setWorld, status, screenOf, celebrate, init, build, syncPieces, setMarks, flash, roll, showDice, resize, setInsets, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
+  return Object.assign(api, { setWorld, status, screenOf, celebrate, init, build, syncPieces, setMarks, flash, roll, showDice, diceScreen, resize, setInsets, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
 })();

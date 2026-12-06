@@ -2,7 +2,9 @@
 
 An island-settling board game for **2–6 players**, either together on one PC or **online, each on their own device**. Roll for resources, build roads, villages and towns, trade, and be the first to **10 victory points**.
 
-The island is a real 3D model on a wooden table: raised tiles with forests, hills, pastures, fields, mountains and a desert, a framed sea with harbour docks, and 3D dice that roll in a tray. Drag the pieces from your supply onto the map. You can turn the map by dragging it and zoom with the mouse wheel.
+The island is a real 3D model on a wooden table: raised tiles with forests, hills, pastures, fields, mountains and a desert, a framed sea with harbour docks, and two dice that you throw onto the table beside the board, where they tumble, bounce off the frame and come to rest. You can turn the map by dragging it and zoom with the mouse wheel.
+
+**The screen:** the **left panel** has the dice (🎲 Roll dice, or the Space bar), what you can buy (click or drag a row to build it) and trading. The **bottom bar** shows your cards, all the same size: your resources, your development cards (glowing when you can play one: click it), the pieces and the development card you can buy, and **End turn** (or the Bandit to move after a 7). On the **right** a large counter shows your points, with everyone else's below it. On a phone the bar holds everything and the points sit at the top right.
 
 **Play in your browser:** https://slehofer.github.io/Katan-2.0/
 
@@ -63,8 +65,8 @@ The game saves itself in the browser, so you can close it and pick up again with
 - `index.html`: page layout
 - `style.css`: styling
 - `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state
-- `board3d.js`: the 3D table, island, pieces and dice (three.js), and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start; island themes, seasonal colours and snow, rain, snowfall, fog and storms with lightning
-- `ui.js`: screen layout (player strip, bottom dock, side drawer, cost card, tile card), dialogs, drag and drop, input and online rooms
+- `board3d.js`: the 3D table, island and pieces (three.js), and the dice: a small physics simulation throws them across the table, and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start; island themes, seasonal colours and snow, rain, snowfall, fog and storms with lightning
+- `ui.js`: screen layout (player strip, left panel, bottom bar, points counter, side drawer, tile card), dialogs, drag and drop, input and online rooms
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
 - `music.js`: the background music and the soft sound effects, played live by the browser (no sound files), plus rain, wind and thunder for the weather; 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes

@@ -95,26 +95,54 @@ select, input {
 .iconBtn { padding: 7px 11px; font-size: 14px; white-space: nowrap; }
 @keyframes pop { 0% { transform: scale(.3); opacity: 0; } 70% { transform: scale(1.12); } 100% { transform: scale(1); opacity: 1; } }
 
+/* what to do now: a clear banner under the top strip */
 #boardHint {
-  position: fixed; top: calc(var(--top-h) + 24px); left: 50%; transform: translateX(-50%); z-index: 4;
-  background: rgba(20, 13, 7, .82); border: 1px solid var(--edge);
-  border-radius: 999px; padding: 7px 16px; font-size: 14px;
+  position: fixed; top: calc(var(--top-h) + 22px); left: 50%; transform: translateX(-50%); z-index: 4;
+  background: rgba(28, 18, 9, .93); border: 2px solid var(--accent);
+  border-radius: 999px; padding: 9px 22px; font-size: 17px; font-weight: 600;
+  box-shadow: 0 0 22px rgba(224, 151, 58, .4), 0 8px 20px rgba(0, 0, 0, .45);
   pointer-events: none; white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis;
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: hintGlow 2.2s ease-in-out infinite;
 }
+@keyframes hintGlow { 50% { box-shadow: 0 0 32px rgba(224, 151, 58, .7), 0 8px 20px rgba(0, 0, 0, .45); } }
 
 /* ---------- selected tile ---------- */
-#tileCard { position: fixed; right: 10px; transition: right .25s; top: calc(var(--top-h) + 24px); width: 250px; z-index: 4; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
+#tileCard { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--top-h) + 78px); width: 260px; z-index: 4; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
 #tileCard .x { position: absolute; top: 6px; right: 6px; padding: 1px 8px; }
 #tileCard .hint { margin: 4px 0 0; }
-body.drawerOpen #tileCard { right: 362px; }
 
-/* ---------- building costs: always on screen ---------- */
-#costCard { position: fixed; left: 10px; top: calc(var(--top-h) + 24px); width: 236px; z-index: 4; border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 5px; }
+/* ---------- left panel: dice, buying, trading ---------- */
+#leftPanel {
+  position: fixed; left: 10px; top: calc(var(--top-h) + 24px); width: 240px; z-index: 4;
+  max-height: calc(100vh - var(--top-h) - var(--dock-h) - 60px); overflow-y: auto; scrollbar-width: thin;
+  border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 9px;
+}
+.lpSec { display: flex; flex-direction: column; gap: 5px; }
+.lpSec + .lpSec { border-top: 1px solid var(--edge); padding-top: 9px; }
 .costHead { font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); padding: 0 2px 2px; }
 .costHead small { display: block; text-transform: none; letter-spacing: 0; font-size: 11.5px; color: #e7c48e; margin-top: 2px; }
-.costRow { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(0, 0, 0, .22); border: 1px solid transparent; transition: background .2s, border-color .2s; }
-.costRow img { width: 38px; height: 30px; flex: none; -webkit-user-drag: none; }
+.rollBtn { font-size: 19px; padding: 15px 12px; }
+.rolled { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 2px 0; }
+.rolled .eq { color: var(--muted); font-size: 20px; }
+.rolled b { font-size: 36px; font-weight: 900; color: #f0b866; line-height: 1; }
+.rolled.seven b { color: #ff6b5b; }
+.die {
+  width: 40px; height: 40px; border-radius: 9px; padding: 5px; flex: none;
+  display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+  background: linear-gradient(145deg, #fffaf0, #d9cfba);
+  box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .22), inset 0 2px 2px rgba(255, 255, 255, .8), 0 3px 7px rgba(0, 0, 0, .5);
+}
+.die i { border-radius: 50%; margin: 1.6px; }
+.die i.on { background: radial-gradient(circle at 40% 35%, #4b433b, #110e0c 70%); }
+.die.red { background: linear-gradient(145deg, #d3262d, #8c1016); box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .3), inset 0 2px 2px rgba(255, 170, 170, .5), 0 3px 7px rgba(0, 0, 0, .5); }
+.die.red i.on { background: radial-gradient(circle at 40% 35%, #ffffff, #d6ccb8 70%); }
+.tradeSec { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tradeSec .costHead { grid-column: 1 / -1; }
+.tradeSec button { font-size: 13px; padding: 8px 6px; display: flex; align-items: center; justify-content: center; gap: 5px; }
+.count { background: rgba(0, 0, 0, .35); border-radius: 999px; padding: 0 7px; font-size: 12px; }
+
+.costRow { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(0, 0, 0, .22); border: 1px solid transparent; transition: background .2s, border-color .2s, transform .12s; user-select: none; -webkit-user-select: none; }
+.costRow img { width: 38px; height: 30px; flex: none; -webkit-user-drag: none; pointer-events: none; }
 .costRow .devIc { width: 38px; text-align: center; font-size: 22px; flex: none; }
 .costRow .cn { flex: 1; min-width: 0; font-size: 13px; }
 .costRow .toks { display: flex; gap: 2px; margin-top: 3px; flex-wrap: wrap; }
@@ -122,44 +150,79 @@ body.drawerOpen #tileCard { right: 362px; }
 .tok.on { filter: none; background: rgba(240, 184, 102, .2); border-color: rgba(240, 184, 102, .55); }
 .costRow .st { font-size: 12px; text-align: right; white-space: nowrap; }
 .costRow .ok { color: #8fdc7a; font-weight: 800; font-size: 14px; }
-.costRow .no { color: var(--muted); font-size: 11px; }
 .costRow.can { background: rgba(80, 150, 60, .2); border-color: rgba(143, 220, 122, .45); }
 .costRow.cards { border-color: rgba(240, 184, 102, .45); }
 .costRow.cards .ok { color: #f0b866; }
 .costRow .note { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.3; }
 .costRow.cards .note { color: #e7c48e; }
+.costRow.go { cursor: pointer; touch-action: none; }
+.costRow.go:hover { border-color: var(--accent); transform: translateX(3px); }
+.costRow[data-off] { cursor: not-allowed; }
 
-/* ---------- bottom dock: your hand, your pieces, what to do next ---------- */
+/* ---------- the score, large, on the right ---------- */
+#scoreCard {
+  position: fixed; right: 10px; top: calc(var(--top-h) + 24px); width: 200px; z-index: 4;
+  border-radius: 14px; padding: 10px 12px 12px; transition: right .25s;
+  border-top: 3px solid var(--pc);
+}
+body.drawerOpen #scoreCard { right: 362px; }
+.scBig { display: flex; align-items: baseline; justify-content: center; gap: 6px; line-height: 1; margin: 0 0 8px; }
+.scBig .n { font-size: 68px; font-weight: 900; color: #fff8ea; text-shadow: 0 0 20px color-mix(in srgb, var(--pc) 75%, transparent), 0 3px 0 rgba(0, 0, 0, .45); }
+.scBig .of { font-size: 22px; font-weight: 700; color: var(--muted); }
+.scBar { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
+.scBar i { height: 9px; border-radius: 3px; background: rgba(255, 255, 255, .1); }
+.scBar i.on { background: var(--pc); box-shadow: 0 0 6px color-mix(in srgb, var(--pc) 60%, transparent); }
+.scParts { font-size: 12px; color: var(--muted); text-align: center; margin: 8px 0 9px; line-height: 1.45; }
+.scParts b { color: #f0b866; font-size: 14px; }
+.scList { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--edge); padding-top: 8px; }
+.scRow { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 3px 7px; padding: 4px 7px; border-radius: 8px; font-size: 13px; }
+.scRow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scRow b { font-size: 19px; line-height: 1; }
+.scRow .scBar { grid-column: 1 / -1; gap: 2px; }
+.scRow .scBar i { height: 4px; }
+.scRow.active { background: color-mix(in srgb, var(--pc) 20%, transparent); box-shadow: inset 0 0 0 1px var(--pc); }
+
+/* ---------- bottom bar: your cards, what you can buy, end the turn ---------- */
 #dock {
+  --cw: 74px; --ch: 100px;
   position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5;
   display: flex; align-items: stretch; gap: 12px;
-  padding: 10px 12px;
+  padding: 8px 12px 10px;
   border-radius: 16px;
   max-width: calc(100vw - 20px);
 }
-.sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.secLbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sec { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.secLbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 16px; }
 .secLbl b { color: var(--text); text-transform: none; letter-spacing: 0; font-size: 12.5px; }
 .divider { width: 1px; background: var(--edge); flex: none; }
 .row { display: flex; gap: 7px; align-items: stretch; }
+.row.cards { padding: 9px 9px 2px 0; }
+.handSec { flex: 0 1 auto; }
+.handSec .row.cards { overflow-x: auto; scrollbar-width: thin; }
+.row.cards .gap { width: 5px; flex: none; }
+
+.ccard {
+  width: var(--cw); height: var(--ch); flex: none; position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border-radius: 10px; padding: 4px; text-align: center;
+  font: inherit; color: var(--text);
+}
+.ccard .n {
+  position: absolute; top: -9px; right: -9px; z-index: 1;
+  min-width: 26px; height: 26px; padding: 0 6px; border-radius: 13px;
+  background: #1d140c; border: 2px solid #f0b866; color: var(--text);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 14px;
+}
+.ccard .ic { font-size: 32px; line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,.4)); }
+.ccard .lbl { font-size: 11px; line-height: 1.15; }
 
 .rcard {
-  width: 50px; height: 68px; flex: none;
-  border-radius: 8px; position: relative;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: linear-gradient(160deg, var(--c1), var(--c2));
   border: 1px solid rgba(255, 255, 255, .28);
   box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .1), 0 3px 8px rgba(0, 0, 0, .4);
 }
-.rcard .ic { font-size: 24px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.4)); }
-.rcard .lbl { font-size: 9.5px; color: rgba(255, 255, 255, .92); margin-top: 3px; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
-.rcard .n {
-  position: absolute; top: -8px; right: -8px;
-  min-width: 23px; height: 23px; padding: 0 5px; border-radius: 12px;
-  background: #1d140c; border: 2px solid #f0b866;
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 800; font-size: 13px;
-}
+.rcard .lbl { color: rgba(255, 255, 255, .95); text-shadow: 0 1px 2px rgba(0, 0, 0, .7); font-weight: 600; }
 .rcard.zero { filter: grayscale(.75) brightness(.55); }
 .rcard.zero .n { border-color: #6b5a44; }
 .rcard.up { animation: bump .6s ease-out; }
@@ -170,50 +233,72 @@ body.drawerOpen #tileCard { right: 362px; }
 .r-grain  { --c1: #e8c257; --c2: #a37616; }
 .r-ore    { --c1: #969aa4; --c2: #4b4e57; }
 
+/* development cards in hand: parchment, glowing when they can be played */
+.devCard {
+  background: linear-gradient(165deg, #f6ead0, #d6c197); color: #2c1f12;
+  border: 1px solid #b59c6c; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .25), 0 3px 8px rgba(0, 0, 0, .4);
+  padding: 4px 4px 18px; cursor: default;
+}
+.devCard .lbl { color: #3a2a18; font-weight: 700; }
+.devCard .tag { position: absolute; bottom: 4px; left: 4px; right: 4px; font-size: 10px; font-weight: 700; border-radius: 5px; padding: 1px 2px; background: rgba(60, 40, 20, .14); color: #5c4a35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.devCard.play { cursor: pointer; border: 2px solid #f0a94a; box-shadow: 0 0 16px rgba(240, 169, 74, .75), inset 0 0 0 3px rgba(255, 255, 255, .3); animation: breathe 1.8s ease-in-out infinite; }
+.devCard.play .tag { background: #3f8f3b; color: #fff; }
+.devCard.play:hover { transform: translateY(-4px); background: linear-gradient(165deg, #fff4dc, #e2cea4); }
+.devCard.vp .tag { background: #f0b866; color: #2a1a08; }
+.devCard:disabled, .devCard:not(.play):hover { background: linear-gradient(165deg, #f6ead0, #d6c197); }
+.devCard.none { background: rgba(0, 0, 0, .18); border: 1.5px dashed rgba(255, 214, 160, .3); box-shadow: none; padding-bottom: 4px; }
+.devCard.none .ic { filter: grayscale(1) opacity(.5); font-size: 26px; }
+.devCard.none .lbl { color: var(--muted); font-weight: 500; }
+button.ccard:active:not(:disabled) { transform: translateY(1px); }
+
+/* things to buy: your pieces and a development card */
 .piece {
-  width: 76px; flex: none; position: relative;
-  display: flex; flex-direction: column; align-items: center;
-  padding: 2px 3px 4px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, .25);
-  border: 1px solid var(--edge);
+  background: rgba(0, 0, 0, .28); border: 1px solid var(--edge);
   cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
   transition: transform .12s, border-color .12s, box-shadow .12s;
+  justify-content: flex-start; padding-top: 16px;
 }
-.piece:hover:not(.disabled) { border-color: var(--accent); transform: translateY(-3px); }
+.piece:hover:not(.disabled) { border-color: var(--accent); transform: translateY(-4px); background: rgba(70, 50, 32, .6); }
 .piece.disabled { opacity: .42; cursor: not-allowed; }
 .piece.ready { border-color: var(--accent); box-shadow: 0 0 14px rgba(224, 151, 58, .55); animation: breathe 1.8s ease-in-out infinite; }
 @keyframes breathe { 50% { box-shadow: 0 0 22px rgba(224, 151, 58, .85); } }
-.piece img { width: 62px; height: 48px; pointer-events: none; -webkit-user-drag: none; }
-.piece .left { position: absolute; top: 3px; right: 6px; font-size: 11px; color: var(--muted); }
-.piece .nm { font-size: 11.5px; font-weight: 700; line-height: 1.15; }
+.piece img { width: 60px; height: 44px; pointer-events: none; -webkit-user-drag: none; }
+.piece .ic { height: 44px; display: flex; align-items: center; font-size: 30px; }
+.piece .left { position: absolute; top: 4px; left: 0; right: 0; font-size: 10px; color: var(--muted); }
+.piece .nm { font-size: 12px; font-weight: 700; line-height: 1.15; }
 .piece .cost { font-size: 11px; letter-spacing: -1px; min-height: 14px; white-space: nowrap; }
+.devBuy { cursor: pointer; }
+.devBuy:hover:not(.disabled) { background: rgba(70, 50, 32, .6); }
 
-.tools { display: grid; grid-template-columns: 1fr; gap: 5px; align-content: center; }
-.tools button { font-size: 13px; padding: 6px 11px; white-space: nowrap; text-align: left; display: flex; align-items: center; gap: 6px; }
-.tools .count { margin-left: auto; background: rgba(0,0,0,.35); border-radius: 999px; padding: 0 7px; font-size: 12px; }
-.ctx { display: flex; flex-direction: column; justify-content: center; gap: 6px; width: 200px; flex: none; }
+.ctx { width: 200px; flex: none; }
+.ctxBody { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding-top: 6px; }
 .bigBtn { font-size: 17px; padding: 15px 18px; border-radius: 12px; width: 100%; box-shadow: 0 6px 16px rgba(0,0,0,.4); }
 .bigBtn.pulse { animation: breathe 1.6s ease-in-out infinite; }
+.endBtn { padding: 20px 14px; font-size: 19px; }
 .ctxText { font-size: 14px; line-height: 1.4; }
 .ctxText small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.banditSlot { display: flex; align-items: center; gap: 8px; }
+.banditSlot .ctxText { font-size: 13px; }
+.mtools { display: flex; gap: 6px; }
+.mtools button { flex: 1; font-size: 13px; padding: 7px 6px; }
 .cost { white-space: nowrap; }
 
-/* ---------- dice ---------- */
-#diceTray {
-  position: fixed; left: 14px; bottom: calc(var(--dock-h) + 24px); z-index: 3;
-  width: 190px; height: 116px;
-  border: 6px solid #5e3d22; border-radius: 12px; outline: 1px solid #2f1d0f;
-  box-shadow: inset 0 0 14px rgba(0, 0, 0, .7), 0 10px 22px rgba(0, 0, 0, .55);
-  pointer-events: none;
-}
+/* the total of a roll, popping up above the dice on the table */
 #rollResult {
-  position: fixed; left: 214px; bottom: calc(var(--dock-h) + 24px); z-index: 3;
-  background: rgba(20, 13, 7, .85); border: 1px solid var(--edge); border-radius: 10px;
-  padding: 7px 13px; font-size: 14px;
+  position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%);
+  background: rgba(20, 13, 7, .88); border: 2px solid #f0b866; border-radius: 14px;
+  padding: 0 15px; box-shadow: 0 8px 20px rgba(0, 0, 0, .5);
 }
-#rollResult b { font-size: 24px; color: #f0b866; margin-left: 4px; }
+#rollResult b { font-size: 36px; font-weight: 900; color: #f0b866; }
 #rollResult b.seven { color: #ff6b5b; }
+#rollResult.pop { animation: rollPop 2.2s ease-out forwards; }
+@keyframes rollPop {
+  0% { opacity: 0; transform: translate(-50%, -40%) scale(.4); }
+  12% { opacity: 1; transform: translate(-50%, -100%) scale(1.18); }
+  22% { transform: translate(-50%, -100%) scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -135%); }
+}
 
 #viewBtns { position: fixed; right: 12px; bottom: calc(var(--dock-h) + 24px); z-index: 4; display: flex; flex-direction: column; gap: 6px; transition: right .25s; }
 #viewBtns .iconBtn { width: 38px; padding: 6px 0; background: rgba(28, 19, 12, .8); }
@@ -302,9 +387,9 @@ body.drawerOpen #viewBtns { right: 362px; }
 .chip .nm small { font-size: 10px; font-weight: 600; color: #2a1a08; background: var(--pc); border-radius: 4px; padding: 0 4px; margin-left: 3px; }
 
 /* ---------- smaller screens ---------- */
-/* short desktop windows: a compact cost card (one line per item, the lit tokens show what is missing) */
-@media (max-height: 760px) and (min-width: 861px) {
-  #costCard { gap: 4px; padding: 8px; }
+/* short desktop windows: a compact buy list (one line per item, the lit tokens show what is missing) */
+@media (max-height: 820px) and (min-width: 861px) {
+  #leftPanel { gap: 7px; padding: 8px; }
   .costRow { padding: 4px 7px; gap: 6px; }
   .costRow img { width: 28px; height: 22px; }
   .costRow .devIc { width: 28px; font-size: 17px; }
@@ -314,12 +399,40 @@ body.drawerOpen #viewBtns { right: 362px; }
   .costRow .tok { width: 18px; height: 19px; font-size: 11px; }
   .costRow .note { display: none; }
   .costRow .st { min-width: 30px; }
+  .lpSec .costHead small { display: none; }
+  .rollBtn { padding: 11px; }
+  .scBig .n { font-size: 54px; }
+  .scParts { margin: 6px 0; }
+  #dock { --cw: 66px; --ch: 88px; }
+  .endBtn { padding: 15px 12px; }
+}
+@media (max-width: 1400px) and (min-width: 861px) {
+  #dock { --cw: 64px; --ch: 88px; gap: 9px; padding: 6px 9px 8px; }
+  .ccard .ic { font-size: 27px; }
+  .ccard .lbl { font-size: 10px; }
+  .piece img { width: 52px; height: 38px; }
+  .piece .ic { height: 38px; font-size: 26px; }
+  .ctx { width: 170px; }
+  .endBtn { padding: 15px 10px; font-size: 17px; }
+  #leftPanel { width: 220px; }
+  #scoreCard { width: 180px; }
 }
 @media (max-width: 1150px) {
   .brand small { display: none; }
   .chip .mini { display: none; }
-  .tools button .lbl { display: none; }
-  .ctx { width: 170px; }
+}
+@media (max-width: 1150px) and (min-width: 861px) {
+  #dock { --cw: 56px; --ch: 78px; gap: 7px; }
+  .ccard .lbl { display: none; }
+  .devCard .tag { font-size: 9px; }
+  .piece { padding-top: 13px; }
+  .piece img { width: 46px; height: 34px; }
+  .piece .ic { height: 34px; font-size: 22px; }
+  .piece .cost { font-size: 10px; }
+  .ctx { width: 150px; }
+  #leftPanel { width: 200px; }
+  #scoreCard { width: 160px; }
+  .scBig .n { font-size: 52px; }
 }
 @media (max-width: 860px) {
   :root { --top-h: 44px; }
@@ -331,19 +444,61 @@ body.drawerOpen #viewBtns { right: 362px; }
   .topBtns { gap: 4px; }
   .topBtns .iconBtn { padding: 6px 9px; }
   .topBtns [data-act="rules"] { display: none; }   /* still in the menu */
-  .secLbl.minor { display: none; }
   .chip { padding: 3px 7px 3px 6px; gap: 5px; font-size: 12px; }
   .chip .nm { max-width: 64px; }
   .topBtns .lbl { display: none; }
-  #dock { left: 6px; right: 6px; bottom: 6px; transform: none; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 8px; }
+  #boardHint { font-size: 14px; padding: 6px 14px; top: calc(var(--top-h) + 16px); max-width: calc(100vw - 120px); left: 8px; transform: none; }
+  /* the bar: cards (scrolling sideways), then buying and the turn */
+  #dock { --cw: 46px; --ch: 62px; left: 6px; right: 6px; bottom: 6px; transform: none; flex-wrap: wrap; justify-content: center; gap: 6px 8px; padding: 6px 8px 8px; }
   .divider { display: none; }
-  /* building costs become a strip across the top of the dock */
+  .secLbl { display: none; }
+  .handSec { flex-basis: 100%; }
+  .handSec .row.cards { justify-content: flex-start; }
+  .row.cards { padding: 9px 9px 0 0; gap: 5px; }
+  .ccard .lbl { display: none; }
+  .ccard .ic { font-size: 22px; }
+  .ccard .n { min-width: 22px; height: 22px; font-size: 12px; top: -8px; right: -8px; }
+  .devCard { padding-bottom: 14px; }
+  .devCard .tag { font-size: 8.5px; bottom: 2px; left: 2px; right: 2px; }
+  .piece { padding-top: 11px; }
+  .piece img { width: 40px; height: 28px; }
+  .piece .ic { height: 28px; font-size: 20px; }
+  .piece .nm { font-size: 10px; }
+  .piece .cost { display: none; }
+  .piece .left { top: 1px; font-size: 9px; }
+  .buySec .row.cards { padding-top: 2px; }
+  .ctx { width: auto; flex: 1; min-width: 118px; }
+  .ctxBody { padding-top: 0; gap: 5px; }
+  .ctx .tip { display: none; }
+  .mtools button { padding: 5px 4px; font-size: 12px; min-width: 0; white-space: nowrap; }
+  .mroll ~ button .lbl { display: none; }
+  .banditSlot { gap: 6px; }
+  .banditSlot .ctxText small { display: none; }
+  .mroll { display: flex; align-items: center; gap: 3px; flex: none; }
+  .mroll .die { width: 22px; height: 22px; padding: 2px; border-radius: 5px; }
+  .mroll .die i { margin: 0.8px; }
+  .mroll b { font-size: 17px; color: #f0b866; margin-left: 2px; }
+  .mroll.seven b { color: #ff6b5b; }
+  .bigBtn, .endBtn { padding: 11px; font-size: 16px; }
+  .ctxText { font-size: 13px; }
+  .banditSlot .ccard { --cw: 48px; --ch: 64px; }
+  /* building costs become a strip across the top of the bar */
   .costStrip { flex-basis: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
   .costStrip .costRow { flex-direction: column; align-items: stretch; gap: 1px; padding: 4px 5px; position: relative; }
   .costStrip .costRow img, .costStrip .costRow .devIc, .costStrip .vpTag, .costStrip .note { display: none; }
   .costStrip .cn { font-size: 11.5px; }
   .costStrip .toks { gap: 1px; margin-top: 2px; }
   .costStrip .tok { width: 13px; height: 17px; font-size: 10px; border-radius: 4px; }
+  .costStrip .st { position: absolute; top: 2px; right: 5px; }
+  .costStrip .ok { font-size: 12px; }
+  .costStrip .costRow.go:hover { transform: none; }
+  /* the score: just the big number */
+  #scoreCard { top: calc(var(--top-h) + 14px); right: 6px; width: 104px; padding: 4px 8px 7px; }
+  #scoreCard .costHead, #scoreCard .scParts, #scoreCard .scList { display: none; }
+  .scBig { margin: 0 0 4px; }
+  .scBig .n { font-size: 34px; }
+  .scBig .of { font-size: 14px; }
+  .scBar i { height: 5px; }
   .chip .badge { display: none; }   /* already counted in the points */
   .menuCols { grid-template-columns: 1fr; }
   .seats { grid-template-columns: 1fr; }
@@ -353,26 +508,11 @@ body.drawerOpen #viewBtns { right: 362px; }
   .wx .lbl { display: none; }
   .wx { padding: 2px 6px; font-size: 12px; letter-spacing: -1px; }
   .brand { gap: 6px; align-items: center; }
-  .costStrip .st { position: absolute; top: 2px; right: 5px; }
-  .costStrip .ok { font-size: 12px; }
-  .rcard { width: 44px; height: 56px; }
-  .rcard .ic { font-size: 20px; }
-  .rcard .lbl { display: none; }
-  .piece { width: 64px; }
-  .piece img { width: 52px; height: 40px; }
-  .tools button { padding: 4px 9px; }
-  .ctx { width: 100%; flex-direction: row; align-items: center; gap: 10px; }
-  .ctx .bigBtn { flex: 1; width: auto; }
-  .ctx .ctxText { flex: 1; font-size: 13px; }
-  .ctx .bigBtn + .ctxText { flex: 0 1 40%; }
-  .bigBtn { padding: 11px; font-size: 16px; }
-  #diceTray { width: 140px; height: 86px; left: 8px; border-width: 5px; }
-  #rollResult { left: 156px; }
   #viewBtns { right: 8px; }
   #drawer { left: 6px; right: 6px; width: auto; top: auto; height: 55vh; }
-  body.drawerOpen #viewBtns { right: 8px; }
-  #tileCard { left: 6px; right: 6px; width: auto; }
-  body.drawerOpen #tileCard { right: 6px; }
+  body.drawerOpen #viewBtns, body.drawerOpen #scoreCard { right: 6px; }
+  #tileCard { left: 6px; right: 6px; width: auto; transform: none; top: calc(var(--top-h) + 64px); }
+  #rollResult b { font-size: 28px; }
 }
 
 /* ---------- music */

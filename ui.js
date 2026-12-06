@@ -1,8 +1,9 @@
 'use strict';
 // Hexhold — screen layout, dialogs, drag & drop, input and online rooms.
-// The 3D map fills the window. Floating on top: the player strip (top), the dock
-// with this player's hand, pieces and next action (bottom), a side drawer
-// (cards / log / bank), the building-cost card and a small card for the selected tile.
+// The 3D map fills the window, with the dice lying on the table. Floating on top: the player
+// strip (top), the left panel (dice, buying, trading), the bottom bar (this player's cards,
+// what they can buy, End turn), the points counter (right), a side drawer (cards / log / bank)
+// and a small card for the selected tile.
 //
 // Two ways to play:
 //   on one PC   every player uses this screen in turn; "me" is whoever's turn it is
@@ -126,7 +127,7 @@ function weatherText() {
   return parts.join('<br>');
 }
 
-// ================================================================ bottom dock
+// ================================================================ what to do now
 function waitingText() {
   const pend = S.pending, who = whoHtml(cur());
   if (pend && pend.type === 'discard') {
@@ -142,8 +143,10 @@ function waitingText() {
   return `${who} is building and trading…`;
 }
 
+// What to do now, at the right end of the bottom bar: End turn, or the Bandit to move.
+// (On a phone, with no side panel, the Roll button lives here too.)
 function ctxHtml() {
-  const pend = S.pending;
+  const pend = S.pending, wide = isWide();
   if (!myTurn()) return `<div class="ctxText">⏳ ${waitingText()}</div>`;
   if (S.phase === 'setup') {
     const second = S.setupStep >= S.players.length;
@@ -152,25 +155,27 @@ function ctxHtml() {
       : `<div class="ctxText">Now place a <b>Road</b> on a side touching that Village.</div>`;
   }
   if (pend && pend.type === 'bandit') {
-    return `<div class="row" style="align-items:center"><div class="piece ready" data-piece="bandit" title="Drag the Bandit to a new tile">
+    return `<div class="banditSlot"><div class="ccard piece bandit ready" data-piece="bandit" title="Drag the Bandit to a new tile">
         <img draggable="false" src="${Board3D.iconFor('bandit')}" alt=""><div class="nm">Bandit</div></div>
       <div class="ctxText">Move the <b>Bandit</b> to another tile.<small>Drag it, or click a glowing tile.</small></div></div>`;
   }
   if (pend && pend.type === 'roads') return `<div class="ctxText">Road Building: place <b>${pend.left}</b> free road${pend.left > 1 ? 's' : ''}.<small>Drag the Road onto a glowing side.</small></div>`;
   if (pend && pend.type === 'discard') return `<div class="ctxText">⏳ ${waitingText() || 'Returning cards…'}</div>`;
   if (pend) return `<div class="ctxText">Waiting…</div>`;
-  if (ui.rolling) return `<button class="bigBtn" disabled>🎲 Rolling…</button>`;
-  if (!S.rolled) return `<button class="bigBtn primary pulse" data-act="roll" title="Space">🎲 Roll dice</button>
-    <div class="ctxText"><small>You may play a Knight first.</small></div>`;
+  if (ui.rolling) return wide ? `<button class="bigBtn endBtn" disabled>End turn ➜</button><div class="ctxText tip"><small>🎲 Rolling…</small></div>`
+    : `<button class="bigBtn" disabled>🎲 Rolling…</button>`;
+  if (!S.rolled) return wide
+    ? `<button class="bigBtn endBtn" disabled title="Roll the dice first">End turn ➜</button><div class="ctxText tip"><small>← Roll the dice first (left).</small></div>`
+    : `<button class="bigBtn primary pulse" data-act="roll">🎲 Roll dice</button>`;
   const offer = S.offer && S.offer.from === meIdx()
-    ? `<div class="ctxText"><small>🤝 Waiting for ${whoHtml(S.players[S.offer.to])} to answer… <button class="small" data-act="withdrawOffer">Withdraw</button></small></div>`
-    : '<div class="ctxText"><small>Build, trade or buy cards first.</small></div>';
-  return `<button class="bigBtn primary" data-act="endTurn">End turn ➜</button>${offer}`;
+    ? `<div class="ctxText"><small>🤝 Waiting for ${whoHtml(S.players[S.offer.to])}… <button class="small" data-act="withdrawOffer">Withdraw</button></small></div>`
+    : '<div class="ctxText tip"><small>Build, trade or buy cards first.</small></div>';
+  return `<button class="bigBtn primary endBtn" data-act="endTurn">End turn ➜</button>${offer}`;
 }
 
-// ================================================================ building costs, always on screen
-// One row per thing you can build: its cost as resource tokens (lit = you hold that card),
-// and whether that player can pay for it right now.
+// ================================================================ building costs
+// One row per thing you can buy: its cost as resource tokens (lit = you hold that card),
+// and whether that player can pay for it right now. Click or drag a row to build it.
 
 // Is there anywhere on the map player i could put this piece (cards and dice aside)?
 function hasSpot(kind, i) {
@@ -197,66 +202,143 @@ function costRows(i) {
       : `<div class="note">Need ${missing}</div>`;
     const tip = `${name}: ${need.map(r => `${cost[r]} ${RES_INFO[r].name}`).join(' + ')}${k === 'town' ? ' (upgrades one of your Villages)' : ''}`;
     const icon = k === 'dev' ? '<span class="devIc">📜</span>' : `<img draggable="false" src="${Board3D.iconFor(k, p.color)}" alt="">`;
-    return `<div class="costRow ${noSpot ? 'cards' : can > 0 ? 'can' : ''}" title="${esc(tip)}">${icon}
+    // what a click does: pick the piece up, or buy the card
+    let use = '', live = false;
+    if (i === meIdx()) {
+      if (k === 'dev') { live = myTurn() && canBuyDev(); use = live ? 'data-act="buyDev"' : ''; }
+      else { const st = myPieceState(k); live = st.ok; use = `data-piece="${k}" data-reason="${esc(st.reason || '')}"${st.ok ? '' : ' data-off="1"'}`; }
+    }
+    return `<div class="costRow ${noSpot ? 'cards' : can > 0 ? 'can' : ''} ${live ? 'go' : ''}" ${use} title="${esc(tip)}">${icon}
       <div class="cn"><div><b>${name}</b>${vp ? ` <span class="vpTag">${vp} VP</span>` : ''}</div><div class="toks">${toks}</div>${note}</div>
       <div class="st">${mark}</div></div>`;
   }).join('');
 }
-function renderCostCard() {
-  const el = $('costCard');
+
+// two dice faces drawn with pips, for the result in the side panel
+const PIPS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+const dieFace = (n, red) => `<span class="die ${red ? 'red' : ''}">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<i class="${PIPS[n].includes(k) ? 'on' : ''}"></i>`).join('')}</span>`;
+function diceHtml() {
+  if (S.phase === 'setup') return '<div class="ctxText"><small>The dice come out once everyone has placed their first pieces.</small></div>';
+  const mine = myTurn();
+  if (ui.rolling) return `<button class="bigBtn rollBtn" disabled>🎲 Rolling…</button>`;
+  if (!S.rolled) {
+    if (!mine) return `<div class="ctxText">⏳ ${whoHtml(cur())} is about to roll…</div>`;
+    const blocked = S.pending || S.awaitingHandoff;
+    return `<button class="bigBtn primary pulse rollBtn" data-act="roll" ${blocked ? 'disabled' : ''} title="Space bar">🎲 Roll dice</button>
+      <div class="ctxText"><small>Space bar works too. You may play a Knight first.</small></div>`;
+  }
+  const [a, b] = S.dice, sum = a + b;
+  return `<div class="rolled ${sum === 7 ? 'seven' : ''}">${dieFace(a)}${dieFace(b, true)}<span class="eq">=</span><b>${sum}</b></div>
+    <div class="ctxText"><small>${sum === 7 ? 'A 7: the Bandit moves, and big hands lose half.' : `Every tile showing ${sum} produced.`}</small></div>`;
+}
+// The panel on the left: roll the dice, buy things, trade.
+function renderLeft() {
+  const el = $('leftPanel');
   if (!S || S.phase === 'over' || !isWide()) { el.classList.add('hidden'); return; }
-  const title = isOnline() ? 'What you can build' : `What ${esc(cur().name)} can build`;
-  el.innerHTML = `<div class="costHead">${title}${S.phase === 'setup' ? '<small>Setup pieces are free</small>' : ''}</div>${costRows(meIdx())}`;
+  const i = meIdx(), ready = canAct(), why = !myTurn() ? 'Not your turn' : 'Roll the dice first';
+  const best = S.phase === 'play' ? Math.min(...RES.map(r => rateFor(i, r))) : 4;
+  const who = isOnline() ? 'you' : esc(cur().name);
+  el.innerHTML = `
+    <div class="lpSec diceSec"><div class="costHead">🎲 Dice</div>${diceHtml()}</div>
+    <div class="lpSec"><div class="costHead">What ${who} can buy${S.phase === 'setup' ? '<small>Setup pieces are free</small>' : '<small>Click or drag to build</small>'}</div>${costRows(i)}</div>
+    ${S.phase === 'play' ? `<div class="lpSec tradeSec"><div class="costHead">Trade</div>
+      <button data-act="openTrade" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with another player' : why}">🤝 With players</button>
+      <button data-act="openBank" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with the bank' : why}">⚓ Bank <span class="count">${best}:1</span></button></div>` : ''}`;
   el.classList.remove('hidden');
 }
 
+// ================================================================ the bottom bar
+// One row of same-size cards: your resources and development cards, then what you can buy,
+// then End turn (or the Bandit to move).
+const DEV_ICON = { knight: '⚔️', vp: '⭐', roads: '🛤️', harvest: '🎉', monopoly: '💰' };
 function renderDock() {
   const dock = $('dock');
   if (!S || S.phase === 'over') { dock.classList.add('hidden'); ui.prevHand = null; return; }
-  const i = meIdx(), p = me(), hid = hiddenVP(i);
+  const i = meIdx(), p = me(), mine = myTurn(), wide = isWide();
   // which resource counts went up since the last look at this player's hand
   const prev = ui.prevHand && ui.prevHand.who === i ? ui.prevHand.res : null;
   ui.prevHand = { who: i, res: { ...p.res } };
-  const hand = RES.map(r => `<div class="rcard r-${r} ${p.res[r] ? '' : 'zero'} ${prev && p.res[r] > prev[r] ? 'up' : ''}" title="${RES_INFO[r].name}: ${p.res[r]}">
+  const hand = RES.map(r => `<div class="ccard rcard r-${r} ${p.res[r] ? '' : 'zero'} ${prev && p.res[r] > prev[r] ? 'up' : ''}" title="${RES_INFO[r].name}: ${p.res[r]}">
       <span class="ic">${resIcon(r)}</span><span class="lbl">${RES_INFO[r].name}</span><span class="n">${p.res[r]}</span></div>`).join('');
+
+  // development cards in hand, one card per kind
+  const groups = {};
+  p.dev.forEach(c => { (groups[c.type] = groups[c.type] || []).push(c); });
+  const devs = Object.keys(DEV).filter(t => groups[t]).map(t => {
+    const cards = groups[t], playable = mine && t !== 'vp' && cards.find(c => !devBlock(c));
+    const block = t === 'vp' ? 'Counts toward your score automatically' : playable ? '' : mine ? devBlock(cards[0]) : 'Only on your turn';
+    const tip = `${DEV[t].name}: ${DEV[t].text}${block ? ` (${block})` : ' Click to play it.'}`;
+    return `<button class="ccard devCard ${playable ? 'play' : ''} ${t === 'vp' ? 'vp' : ''}" ${playable ? `data-act="playDev" data-type="${t}"` : ''} title="${esc(tip)}">
+      <span class="ic">${DEV_ICON[t]}</span><span class="lbl">${DEV[t].name}</span>
+      ${cards.length > 1 ? `<span class="n">${cards.length}</span>` : ''}
+      <span class="tag">${t === 'vp' ? '+1 VP' : playable ? 'Play' : esc(block.replace('Bought this turn', 'New'))}</span></button>`;
+  }).join('') || `<div class="ccard devCard none" title="Development cards you buy show up here">
+      <span class="ic">📜</span><span class="lbl">No development cards</span></div>`;
 
   const pend = S.pending;
   const readyKind = S.phase === 'setup' ? S.setupPiece : pend && pend.type === 'roads' ? 'road' : null;
   const pieces = PIECE_ORDER.map(k => {
     const st = myPieceState(k);
     const free = S.phase === 'setup' || (pend && pend.type === 'roads' && k === 'road');
-    const tip = st.ok ? `${PIECES[k].name}: drag it onto the map` : st.reason;
-    return `<div class="piece ${st.ok ? '' : 'disabled'} ${st.ok && readyKind === k ? 'ready' : ''}" data-piece="${k}" data-reason="${esc(st.reason || '')}" title="${esc(tip)}">
-      <span class="left">${p.supply[k]}</span>
+    const tip = st.ok ? `${PIECES[k].name}: drag it onto the map, or click it and then click a glowing spot` : st.reason;
+    return `<div class="ccard piece ${st.ok ? '' : 'disabled'} ${st.ok && readyKind === k ? 'ready' : ''}" data-piece="${k}" data-reason="${esc(st.reason || '')}" title="${esc(tip)}">
+      <span class="left">${p.supply[k]} left</span>
       <img draggable="false" src="${Board3D.iconFor(k, p.color)}" alt="">
       <div class="nm">${PIECES[k].name}</div>
       <div class="cost">${free ? 'free' : costHtml(COSTS[k])}</div>
     </div>`;
   }).join('');
+  const canDev = mine && canBuyDev();
+  const devWhy = !mine ? 'Not your turn' : S.phase !== 'play' ? 'After setup' : !S.rolled ? 'Roll the dice first' : S.deck.length ? `Needs ${fmtRes(COSTS.dev)}` : 'The deck is empty';
+  const buyDevCard = `<button class="ccard piece devBuy ${canDev ? '' : 'disabled'}" ${canDev ? 'data-act="buyDev"' : ''} title="${esc(canDev ? 'Buy a development card' : devWhy)}">
+      <span class="left">${S.deck.length} left</span><span class="ic">📜</span>
+      <div class="nm">Dev. card</div><div class="cost">${costHtml(COSTS.dev)}</div></button>`;
 
-  let tools = '';
-  if (S.phase === 'play') {
-    const ready = canAct();
-    const why = !myTurn() ? 'Not your turn' : 'Roll the dice first';
-    const best = Math.min(...RES.map(r => rateFor(i, r)));
-    tools = `<div class="divider"></div>
-      <div class="sec"><div class="secLbl minor">Actions</div><div class="tools">
-        <button data-act="drawer" data-tab="cards" class="${ui.drawer === 'cards' ? 'primary' : ''}" title="Development cards">📜 <span class="lbl">Cards</span><span class="count">${p.dev.length}</span></button>
-        <button data-act="openTrade" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with another player' : why}">🤝 <span class="lbl">Trade</span></button>
-        <button data-act="openBank" ${ready ? '' : 'disabled'} title="${ready ? 'Trade with the bank' : why}">⚓ <span class="lbl">Bank</span><span class="count">${best}:1</span></button>
-      </div></div>`;
-  }
+  // on a phone there's no side panel: trading and the costs come along in the bar
+  const ready = canAct(), best = S.phase === 'play' ? Math.min(...RES.map(r => rateFor(i, r))) : 4;
+  const mroll = S.rolled && !ui.rolling ? `<span class="mroll ${S.dice[0] + S.dice[1] === 7 ? 'seven' : ''}" title="Last roll">${dieFace(S.dice[0])}${dieFace(S.dice[1], true)}<b>${S.dice[0] + S.dice[1]}</b></span>` : '';
+  const mtools = !wide && S.phase === 'play' ? `<div class="mtools">${mroll}
+      <button data-act="openTrade" ${ready ? '' : 'disabled'} title="Trade with another player">🤝<span class="lbl"> Trade</span></button>
+      <button data-act="openBank" ${ready ? '' : 'disabled'} title="Trade with the bank">⚓ ${best}:1</button></div>` : '';
 
   dock.innerHTML = `
-    ${isWide() ? '' : `<div class="costStrip">${costRows(i)}</div>`}
-    <div class="sec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${esc(p.name)}${isOnline() ? ' (you)' : ''}</b> · ${totalVP(i)} points${hid ? ` (${hid} secret)` : ''}</div>
-      <div class="row">${hand}</div></div>
+    ${wide ? '' : `<div class="costStrip">${costRows(i)}</div>`}
+    <div class="sec handSec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${isOnline() ? 'Your' : esc(p.name) + '’s'} cards</b></div>
+      <div class="row cards">${hand}<span class="gap"></span>${devs}</div></div>
     <div class="divider"></div>
-    <div class="sec"><div class="secLbl minor">Build</div><div class="row">${pieces}</div></div>
-    ${tools}
+    <div class="sec buySec"><div class="secLbl">Buy</div><div class="row cards">${pieces}${buyDevCard}</div></div>
     <div class="divider"></div>
-    <div class="ctx">${ctxHtml()}</div>`;
+    <div class="sec ctx"><div class="secLbl">${S.phase === 'setup' ? 'Setup' : mine ? 'Your turn' : 'Turn'}</div><div class="ctxBody">${ctxHtml()}${mtools}</div></div>`;
   dock.classList.remove('hidden');
+}
+
+// ================================================================ the score, large, on the right
+function renderScore() {
+  const el = $('scoreCard');
+  if (!S) { el.classList.add('hidden'); return; }
+  const over = S.phase === 'over', i = meIdx(), p = S.players[i];
+  const vp = totalVP(i), hid = hiddenVP(i);
+  const bar = (n, c) => `<div class="scBar">${Array.from({ length: WIN_VP }, (_, k) => `<i class="${k < n ? 'on' : ''}" style="--pc:${c}"></i>`).join('')}</div>`;
+  const parts = [];
+  const nv = countPieces(i, 'village'), nt = countPieces(i, 'town');
+  if (nv) parts.push(`${nv} village${nv > 1 ? 's' : ''}`);
+  if (nt) parts.push(`${nt} town${nt > 1 ? 's' : ''} ×2`);
+  if (S.longest === i) parts.push('🛤 +2');
+  if (S.army === i) parts.push('⚔️ +2');
+  if (hid) parts.push(`⭐ ${hid} secret`);
+  const list = S.players.map((q, j) => {
+    const n = over || j === i ? totalVP(j) : publicVP(j);
+    return `<div class="scRow ${j === S.current && !over ? 'active' : ''}" style="--pc:${q.color}" title="${esc(q.name)}: ${n} points${j === i || over ? '' : ' shown (secret cards not counted)'}">
+      <span class="dot"></span><span class="nm">${esc(q.name)}</span><b>${n}</b>${bar(n, q.color)}</div>`;
+  }).join('');
+  el.innerHTML = `
+    <div class="costHead">${isOnline() ? 'Your points' : `${esc(p.name)}’s points`}</div>
+    <div class="scBig" style="--pc:${p.color}"><span class="n">${vp}</span><span class="of">/ ${WIN_VP}</span></div>
+    ${bar(vp, p.color)}
+    <div class="scParts">${parts.join(' · ') || 'Build villages to score'}${vp < WIN_VP && !over ? `<br><b>${WIN_VP - vp}</b> more to win` : ''}</div>
+    <div class="scList">${list}</div>`;
+  el.style.setProperty('--pc', p.color);
+  el.classList.remove('hidden');
 }
 
 // ================================================================ side drawer
@@ -335,16 +417,22 @@ function renderHint() {
   el.classList.toggle('hidden', !txt);
 }
 
+// The dice lie on the table once play has started; during setup they are put away.
 function renderDice() {
-  const show = S && S.phase === 'play';
-  $('diceTray').classList.toggle('hidden', !show);
-  const res = $('rollResult');
-  if (show && S.rolled && !ui.rolling) {
-    const sum = S.dice[0] + S.dice[1];
-    res.innerHTML = `Rolled <b class="${sum === 7 ? 'seven' : ''}">${sum}</b>`;
-    res.classList.remove('hidden');
-  } else res.classList.add('hidden');
-  if (show && !ui.rolling) Board3D.showDice(S.dice);
+  if (!S || ui.rolling) return;
+  Board3D.showDice(S.phase === 'setup' ? null : S.dice);
+}
+// After a roll: the total pops up above the dice on the table.
+function rollPop(d) {
+  const el = $('rollResult'), at = Board3D.ok && Board3D.diceScreen();
+  if (!at) return;
+  const sum = d[0] + d[1], r = $('board').getBoundingClientRect();
+  el.innerHTML = `<b class="${sum === 7 ? 'seven' : ''}">${sum}</b>`;
+  el.style.left = Math.round(r.left + Math.max(40, Math.min(r.width - 40, at[0]))) + 'px';
+  el.style.top = Math.round(r.top + Math.max(80, Math.min(r.height - 60, at[1]))) + 'px';
+  el.classList.remove('hidden', 'pop'); void el.offsetWidth; el.classList.add('pop');
+  clearTimeout(ui.popTimer);
+  ui.popTimer = setTimeout(() => el.classList.add('hidden'), 2200);
 }
 
 // Tell the 3D view how much of the window the floating panels cover, so the
@@ -357,19 +445,13 @@ function layout() {
   rs.setProperty('--top-h', Math.round(top.height) + 'px');
   rs.setProperty('--dock-h', dockH + 'px');
   const drawerOpen = !$('drawer').classList.contains('hidden');
-  const cc = $('costCard'), costRight = cc.classList.contains('hidden') ? 0 : cc.getBoundingClientRect().right + 10;
-  // On a short window the cost card can reach down to the dice tray: then the dice sit beside it.
-  const tray = $('diceTray'), rr = $('rollResult');
-  tray.style.left = ''; rr.style.left = '';
-  if (costRight && !tray.classList.contains('hidden') && cc.getBoundingClientRect().bottom + 8 > tray.getBoundingClientRect().top) {
-    tray.style.left = costRight + 'px';
-    rr.style.left = (costRight + tray.offsetWidth + 10) + 'px';
-  }
+  const lp = $('leftPanel'), left = lp.classList.contains('hidden') ? 0 : lp.getBoundingClientRect().right + 10;
+  const sc = $('scoreCard'), right = sc.classList.contains('hidden') || !isWide() ? 0 : window.innerWidth - sc.getBoundingClientRect().left + 10;
   Board3D.setInsets({
-    top: top.bottom + 40,                       // room for the hint line below the strip
+    top: top.bottom + 50,                       // room for the hint line below the strip
     bottom: dockH ? dockH + 20 : 10,
-    left: costRight,
-    right: drawerOpen && isWide() ? 360 : 0,
+    left,
+    right: isWide() ? Math.max(drawerOpen ? 360 : 0, right) : 0,
   });
 }
 
@@ -683,7 +765,7 @@ function renderBoard() {
 }
 
 function render() {
-  renderTop(); renderDock(); renderCostCard(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
+  renderTop(); renderDock(); renderLeft(); renderScore(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
   layout();
   renderBoard();
   Music.ambience(worldNow().weather);
@@ -817,16 +899,16 @@ function roll() {
   if (!S || S.phase !== 'play' || !myTurn() || S.awaitingHandoff || S.rolled || S.pending || ui.rolling || ui.modal) return;
   const d = [1 + rand(6), 1 + rand(6)];
   ui.seenRoll = S.turn + ':' + (d[0] + d[1]);     // this device already shows this roll
-  Music.sfx("dice");
+  if (!Board3D.ok) Music.sfx("dice");             // the 3D dice make their own clatter
   ui.rolling = true; render();
   let done = false;
   const finish = () => {
     if (done) return; done = true;
     ui.rolling = false;
-    act(() => doRoll(d)).then(() => flashRoll(d));
+    act(() => doRoll(d)).then(() => { flashRoll(d); rollPop(d); });
   };
   Board3D.roll(d, finish);
-  setTimeout(finish, 2500);                        // in case the animation is paused (hidden tab)
+  setTimeout(finish, 4500);                        // in case the animation is paused (hidden tab)
 }
 // Another player rolled: show their dice tumbling here too.
 const rollKey = () => (S && S.lastRoll ? S.turn + ':' + S.lastRoll.sum : null);
@@ -838,11 +920,11 @@ function remoteDice() {
   if (document.hidden) return;                     // nobody is watching: skip the show
   const d = S.dice.slice();
   ui.rolling = true;
-  Music.sfx("dice");
+  if (!Board3D.ok) Music.sfx("dice");             // the 3D dice make their own clatter
   let done = false;
-  const finish = () => { if (done) return; done = true; ui.rolling = false; render(); flashRoll(d); };
+  const finish = () => { if (done) return; done = true; ui.rolling = false; render(); flashRoll(d); rollPop(d); };
   Board3D.roll(d, finish);
-  setTimeout(finish, 2500);
+  setTimeout(finish, 4500);
 }
 
 // ================================================================ online rooms
@@ -973,7 +1055,7 @@ function endDrag() {
 }
 function overPanel(e) {
   const el = document.elementFromPoint(e.clientX, e.clientY);
-  return !!(el && el.closest('#dock, #topbar, #drawer, #tileCard, #costCard, #viewBtns'));
+  return !!(el && el.closest('#dock, #topbar, #drawer, #tileCard, #leftPanel, #scoreCard, #viewBtns'));
 }
 function updateHover(e) {
   const rect = $('board').getBoundingClientRect();
@@ -993,11 +1075,11 @@ function dropHelp(kind) {
 }
 
 document.addEventListener('pointerdown', e => {
-  const pc = e.target.closest('.piece');
+  const pc = e.target.closest('[data-piece]');
   if (!pc) return;
   e.preventDefault();
   if (ui.modal || !S) return;
-  if (pc.classList.contains('disabled')) { if (pc.dataset.reason) toast(esc(pc.dataset.reason)); return; }
+  if (pc.classList.contains('disabled') || pc.dataset.off) { if (pc.dataset.reason) toast(esc(pc.dataset.reason)); return; }
   if (ui.drag && ui.drag.kind === pc.dataset.piece) { endDrag(); return; }
   startDrag(pc.dataset.piece, e);
 });
@@ -1022,6 +1104,7 @@ document.addEventListener('dragstart', e => e.preventDefault());
 
 Board3D.canOrbit = () => !ui.drag;
 Board3D.onThunder = () => Music.sfx("thunder");
+Board3D.onDiceHit = v => Music.sfx("diceHit", v);
 Board3D.onClick = (x, y) => {
   if (!S || ui.modal || S.awaitingHandoff) return;
   const kind = autoKind();
@@ -1215,13 +1298,13 @@ document.addEventListener('keydown', e => {
 });
 
 // ================================================================ start
-if (!Board3D.init($('board'), $('diceTray'))) {
+if (!Board3D.init($('board'))) {
   $('boardWrap').insertAdjacentHTML('beforeend', '<div class="nogl">The 3D map needs WebGL and an internet connection the first time it loads. Please try a current version of Chrome, Edge, Firefox or Safari.</div>');
 }
 new ResizeObserver(() => Board3D.resize()).observe($('boardWrap'));
 ui.wide = isWide();
 window.addEventListener('resize', () => {
-  if (isWide() !== ui.wide) { ui.wide = isWide(); render(); }  // costs move between their own card and the dock
+  if (isWide() !== ui.wide) { ui.wide = isWide(); render(); }  // the side panel moves into the bottom bar on a phone
   else layout();
 });
 Board3D.resize();

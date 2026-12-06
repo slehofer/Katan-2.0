@@ -243,6 +243,8 @@ const Music = (() => {
     village: t => { knock(t, 420, .19, 1900); knock(t + .045, 470, .1, 2300); },
     town: t => { knock(t, 370, .19, 1700); knock(t + .05, 420, .12, 2100); bell(t + .09, 880, .045); bell(t + .09, 1320, .03); },
     dice: t => { for (let k = 0; k < 8; k++) knock(t + k * .055 + Math.random() * .035, 950 + Math.random() * 700, .09 * (1 - k / 10), 3600); },
+    // one die striking the wooden table: a short, bright clack, louder for a harder hit
+    diceHit: (t, v = .5) => { knock(t, 1050 + Math.random() * 650, .035 + .09 * v, 3800 + Math.random() * 900); },
     card: t => swish(t, 700, 3200, .16, .14),
     steal: t => swish(t, 3000, 600, .2, .13),
     trade: t => { coin(t, .05); coin(t + .1, .04); },
@@ -331,12 +333,12 @@ const Music = (() => {
   }
 
   const lastFx = {};
-  function sfx(name) {
+  function sfx(name, v) {
     if (!pref.on || !pref.fx || !ctx || ctx.state !== 'running' || !FX[name]) return;
     const t = ctx.currentTime;
-    if (lastFx[name] && t - lastFx[name] < .08) return;   // the same sound twice at once is just louder
+    if (lastFx[name] && t - lastFx[name] < (name === 'diceHit' ? .03 : .08)) return;   // the same sound twice at once is just louder
     lastFx[name] = t;
-    FX[name](t + .01);
+    FX[name](t + .01, v);
   }
 
   // ---------------------------------------------------------------- playing
