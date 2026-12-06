@@ -260,6 +260,76 @@ const Music = (() => {
       o.connect(g); fxOut(g, .9);
     }),
   };
+  // distant thunder: a long, low rumble that swells and fades
+  FX.thunder = t => {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(.16, t + .25);
+    g.gain.linearRampToValueAtTime(.09, t + .7);
+    g.gain.linearRampToValueAtTime(.12, t + 1);
+    g.gain.exponentialRampToValueAtTime(.0001, t + 3.2);
+    const n = ctx.createBufferSource(), flt = ctx.createBiquadFilter();
+    n.buffer = loopNoise(); n.loop = true; flt.type = 'lowpass'; flt.frequency.value = 170; flt.Q.value = .6;
+    n.connect(flt); flt.connect(g); n.start(t); n.stop(t + 3.3);
+    fxOut(g, .5);
+  };
+
+  // ---------------------------------------------------------------- weather in the background
+  // Rain patters, a storm roars low, fog and snow bring a soft wind. Quiet, under the effects volume.
+  let loopBuf = null, amb = null, ambKind = 'clear';
+  function loopNoise() {
+    if (!loopBuf) {
+      loopBuf = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+      const d = loopBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return loopBuf;
+  }
+  const AMB = {
+    rain:  [['bandpass', 2600, .45, .07], ['lowpass', 500, .7, .025]],
+    storm: [['bandpass', 1900, .4, .08], ['lowpass', 320, .6, .07]],
+    snow:  [['bandpass', 420, .9, .035]],
+    fog:   [['bandpass', 380, .9, .03]],
+  };
+  function applyAmbience() {
+    if (!ctx) return;
+    const t = ctx.currentTime, want = pref.on ? ambKind : 'clear';
+    if (amb && amb.kind === want) return;
+    if (amb) {                                     // fade the old one out
+      const old = amb;
+      old.g.gain.setTargetAtTime(0, t, .8);
+      setTimeout(() => old.src.forEach(s => { try { s.stop(); } catch (e) { /* already stopped */ } }), 4000);
+      amb = null;
+    }
+    if (!AMB[want]) return;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    g.connect(fx);
+    const src = AMB[want].map(([type, f, q, v]) => {
+      const n = ctx.createBufferSource(), flt = ctx.createBiquadFilter(), lg = ctx.createGain();
+      n.buffer = loopNoise(); n.loop = true; n.loopStart = Math.random();
+      flt.type = type; flt.frequency.value = f; flt.Q.value = q; lg.gain.value = v;
+      n.connect(flt); flt.connect(lg); lg.connect(g);
+      n.start(t, Math.random() * 2);
+      return n;
+    });
+    // the wind comes and goes
+    if (want === 'snow' || want === 'fog' || want === 'storm') {
+      const lfo = osc('sine', .09 + Math.random() * .05, t, t + 3600), depth = ctx.createGain();
+      depth.gain.value = .35;
+      lfo.connect(depth); depth.connect(g.gain);
+      src.push(lfo);
+    }
+    g.gain.setTargetAtTime(1, t, 1.2);
+    amb = { kind: want, g, src };
+  }
+  function ambience(kind) {
+    kind = AMB[kind] ? kind : 'clear';
+    if (kind === ambKind) return;
+    ambKind = kind;
+    applyAmbience();
+  }
+
   const lastFx = {};
   function sfx(name) {
     if (!pref.on || !pref.fx || !ctx || ctx.state !== 'running' || !FX[name]) return;
@@ -299,7 +369,7 @@ const Music = (() => {
   function play() {
     if (!pref.on) return;
     if (!ctx && !setup()) return;
-    ctx.resume().then(tick).catch(() => {});
+    ctx.resume().then(() => { tick(); applyAmbience(); }).catch(() => {});
   }
   function pause() { if (ctx && ctx.state === 'running') ctx.suspend(); }
 
@@ -332,5 +402,6 @@ const Music = (() => {
       if (pref.fx > 0 && !pref.on) { pref.on = true; save(); play(); }
     },
     sfx,
+    ambience,
   };
 })();

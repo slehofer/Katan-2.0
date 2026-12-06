@@ -9,6 +9,9 @@ const Board3D = (() => {
   let islandGroup, pieceGroup, markGroup, fxGroup;
   let diceScene, diceCam, dice = [];
   let waterTex, glintTex;
+  let trayGroup, hemiLight, sunLight, fillLight, waterMat, shoreMat;
+  let boardScale = 1;         // the frame, sea and boats grow for the big island
+  const BIG_SCALE = 1.3;
   let builtKey = '', piecesKey = '';
   let W = 1, H = 1;
   const tileMeshes = [];
@@ -211,15 +214,16 @@ const Board3D = (() => {
     view.look = new THREE.Vector3(0, 0, 0.35);
 
     // warm late-afternoon light: a low golden sun with long soft shadows, cool fill from the other side
-    scene.add(new THREE.HemisphereLight('#ffe6c4', '#3a271a', 0.85));
-    const sun = new THREE.DirectionalLight('#ffd7a3', 2.85);
+    hemiLight = new THREE.HemisphereLight('#ffe6c4', '#3a271a', 0.85);
+    scene.add(hemiLight);
+    const sun = sunLight = new THREE.DirectionalLight('#ffd7a3', 2.85);
     sun.position.set(-8.5, 11.5, 6.5);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 40 });
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
     scene.add(sun);
-    const fill = new THREE.DirectionalLight('#9db6ff', 0.4);
+    const fill = fillLight = new THREE.DirectionalLight('#9db6ff', 0.4);
     fill.position.set(8, 6, -6);
     scene.add(fill);
     const rim = new THREE.DirectionalLight('#ffb98a', 0.35);    // a warm edge on the far side of things
@@ -237,6 +241,7 @@ const Board3D = (() => {
     scene.add(islandGroup, pieceGroup, markGroup, fxGroup);
     buildDice();
     buildLife();
+    buildWeather();
     attachControls();
     api.ok = true;
     requestAnimationFrame(loop);
@@ -257,29 +262,33 @@ const Board3D = (() => {
     }
     return s;
   }
+  function paintWater(g, s, colors) {
+    const rng = mulberry(21);
+    g.fillStyle = colors[0]; g.fillRect(0, 0, s, s);
+    speckle(g, s, colors.slice(1), 500, 8, 30, 0.35, rng);
+    g.strokeStyle = 'rgba(210,240,255,0.35)';
+    for (let i = 0; i < 160; i++) {
+      const x = rng() * s, y = rng() * s, w = 8 + rng() * 22;
+      g.lineWidth = 1 + rng() * 1.5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y - 3, x + w, y); g.stroke();
+    }
+  }
   function buildTray() {
+    trayGroup = new THREE.Group();          // frame, sea and cloud shadows: scaled up for the big island
+    scene.add(trayGroup);
     const walnut = new THREE.MeshStandardMaterial({ map: woodTexture('#4a2c17', 512, 4, 9), roughness: 0.5 });
     const base = mesh(new THREE.CylinderGeometry(FRAME_OUT, FRAME_OUT + 0.05, 0.32, 6, 1, false, Math.PI / 2), walnut, 0, -0.16, 0);
-    scene.add(base);
+    trayGroup.add(base);
     const rimGeo = new THREE.ExtrudeGeometry(hexShape(FRAME_OUT - 0.04, true, FRAME_IN), { depth: 0.2, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 3 });
     rimGeo.rotateX(-Math.PI / 2);
     const rim = mesh(rimGeo, walnut, 0, 0, 0);
-    scene.add(rim);
-    waterTex = canvasTex(512, (g, s) => {
-      const rng = mulberry(21);
-      g.fillStyle = '#2d6f93'; g.fillRect(0, 0, s, s);
-      speckle(g, s, ['#245f80', '#3a82a6', '#2a6889'], 500, 8, 30, 0.35, rng);
-      g.strokeStyle = 'rgba(210,240,255,0.35)';
-      for (let i = 0; i < 160; i++) {
-        const x = rng() * s, y = rng() * s, w = 8 + rng() * 22;
-        g.lineWidth = 1 + rng() * 1.5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y - 3, x + w, y); g.stroke();
-      }
-    }, 3);
-    const water = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.22, metalness: 0.15 }));
+    trayGroup.add(rim);
+    waterTex = canvasTex(512, (g, s) => paintWater(g, s, THEME_LOOK.classic.water), 3);
+    waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.22, metalness: 0.15 });
+    const water = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.y = SEA_Y;
     water.receiveShadow = true;
-    scene.add(water);
+    trayGroup.add(water);
     // sunlight glinting on the waves: a second, see-through layer drifting the other way
     glintTex = canvasTex(512, (g, s) => {
       const rng = mulberry(77);
@@ -293,32 +302,37 @@ const Board3D = (() => {
     const glint = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), new THREE.MeshBasicMaterial({ map: glintTex, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
     glint.rotation.x = -Math.PI / 2;
     glint.position.y = SEA_Y + 0.003;
-    scene.add(glint);
+    trayGroup.add(glint);
   }
 
   // ------------------------------------------------------------ island
   function build() {
     if (!api.ok || !S) return;
-    const key = S.seed + ':' + S.tiles.map(t => t.terrain[0] + t.num).join('') + ':' + S.harbors.map(h => h.edge + h.type).join('');
+    const theme = THEME_LOOK[world.theme] ? world.theme : 'classic', look = THEME_LOOK[theme];
+    const key = S.seed + ':' + theme + ':' + S.tiles.map(t => t.terrain[0] + t.num).join('') + ':' + S.harbors.map(h => h.edge + h.type).join('');
     if (key === builtKey) return;
     builtKey = key; piecesKey = '';
     islandGroup.clear(); tileMeshes.length = 0;
+    setScale(GEO.big ? BIG_SCALE : 1);
+    applyTheme(theme);
     const tm = terrainMats();
     const tileGeo = new THREE.ExtrudeGeometry(hexShape(0.935, false), { depth: TOP - 0.06, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 });
     tileGeo.rotateX(-Math.PI / 2);
     tileGeo.translate(0, 0.03, 0);
     // a sandy shore under the island
-    const shore = new THREE.Mesh(hexShapeGeo(), mat('#d9c592', { flatShading: false, roughness: 1 }));
+    const shore = new THREE.Mesh(hexShapeGeo(), shoreMat);
     islandGroup.add(shore);
+    life.vents = [];
     GEO.hexes.forEach(h => {
       const t = S.tiles[h.id];
       const tile = mesh(tileGeo, [tm[t.terrain], tm.side], h.x, 0, h.z);
       tile.userData.hex = h.id;
       tile.rotation.y = (Math.floor(mulberry(S.seed + h.id)() * 6)) * Math.PI / 3; // vary the texture
       islandGroup.add(tile); tileMeshes.push(tile);
-      const deco = scenery(t.terrain, mulberry(S.seed * 7 + h.id * 131));
+      const deco = scenery(t.terrain, mulberry(S.seed * 7 + h.id * 131), look);
       deco.position.set(h.x, TOP, h.z);
       islandGroup.add(deco);
+      if (deco.userData.vent) life.vents.push({ at: deco.userData.vent.clone().add(deco.position), next: performance.now() + Math.random() * 2000 });
       if (t.num) {
         const tok = mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.035, 40), [mat('#cdb487', { flatShading: false }), new THREE.MeshStandardMaterial({ map: numberTex(t.num), roughness: 0.7 }), mat('#cdb487')], h.x, TOP + 0.018, h.z);
         tok.rotation.y = Math.PI / 2;
@@ -328,26 +342,49 @@ const Board3D = (() => {
     S.harbors.forEach(hb => islandGroup.add(harbor(hb)));
     // surf lapping at the shore: two bands of foam that take turns
     life.foam = [[1.2, .0045], [1.29, .0035]].map(([R, y]) => {
-      const m = new THREE.Mesh(hexShapeGeo(R, SEA_Y + y), new THREE.MeshBasicMaterial({ color: '#f4fbff', transparent: true, opacity: .4, depthFunc: THREE.LessDepth }));
+      const m = new THREE.Mesh(hexShapeGeo(R, SEA_Y + y), new THREE.MeshBasicMaterial({ color: look.foam, transparent: true, opacity: .4, depthFunc: THREE.LessDepth }));
       islandGroup.add(m);
       return m;
     });
+    // snow: a patchy white layer over the land (not the desert), faded in during winter
+    const snowy = look.snow ? GEO.hexes.filter(h => S.tiles[h.id].terrain !== 'desert') : [];
+    life.snow = snowy.length ? new THREE.Mesh(hexShapeGeo(0.95, TOP + 0.003, snowy, true), snowMat()) : null;
+    if (life.snow) { life.snow.receiveShadow = true; life.snow.renderOrder = -2; islandGroup.add(life.snow); }
     // things that move: trees in the wind, grazing sheep
     life.sway = []; life.sheep = [];
     islandGroup.traverse(o => { if (o.userData.sway !== undefined) life.sway.push(o); if (o.userData.sheep !== undefined) life.sheep.push(o); });
+    worldSnap = true;                              // a new island starts in its season straight away
+    setWorld(world);
     intro();
   }
+  // the frame, the sea and everything on it grow for the big island
+  function setScale(k) {
+    if (k === boardScale) return;
+    boardScale = k;
+    trayGroup.scale.set(k, 1, k);
+    const c = sunLight.shadow.camera, r = 10 * k;
+    Object.assign(c, { left: -r, right: r, top: r, bottom: -r });
+    c.updateProjectionMatrix();
+    view.dist = fitDist();
+    updateCamera();
+  }
   // flat outline of the land grown by R (sand at 1.12, foam beyond it), sitting just above the water
-  function hexShapeGeo(R = 1.12, y = SEA_Y + 0.006) {
+  // (uv: texture coordinates in world units, for the snow)
+  function hexShapeGeo(R = 1.12, y = SEA_Y + 0.006, hexes = GEO.hexes, uv = false) {
     const g = new THREE.BufferGeometry();
     const pos = [];
-    GEO.hexes.forEach(h => {
+    hexes.forEach(h => {
       for (let i = 0; i < 6; i++) {
         const a0 = (60 * i - 30) * Math.PI / 180, a1 = (60 * (i + 1) - 30) * Math.PI / 180;
         pos.push(h.x, y, h.z, h.x + R * Math.cos(a1), y, h.z + R * Math.sin(a1), h.x + R * Math.cos(a0), y, h.z + R * Math.sin(a0));
       }
     });
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (uv) {
+      const u = [];
+      for (let k = 0; k < pos.length; k += 3) u.push(pos[k] * 0.35, pos[k + 2] * 0.35);
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
+    }
     g.computeVertexNormals();
     return g;
   }
@@ -365,26 +402,45 @@ const Board3D = (() => {
   const G = {}; // shared geometries
   function geo(name, make) { return G[name] || (G[name] = make()); }
 
-  function scenery(terrain, rng) {
+  function scenery(terrain, rng, look = THEME_LOOK.classic) {
     const g = new THREE.Group();
     const pick = a => a[Math.floor(rng() * a.length)];
     if (terrain === 'forest') {
-      for (const [x, z] of spots(rng, 13, 0.36, 0.7, 0.13)) {
+      for (const [x, z] of spots(rng, look.trees === 'palm' ? 9 : 13, 0.36, 0.7, look.trees === 'palm' ? 0.17 : 0.13)) {
         const s = 0.8 + rng() * 0.55, tree = new THREE.Group();
-        tree.add(mesh(geo('trunk', () => new THREE.CylinderGeometry(0.016, 0.024, 0.08, 5)), mat('#5a3b22'), 0, 0.04, 0));
-        if (rng() < 0.75) {
-          const c = pick(['#2d5a27', '#356b2c', '#24481f', '#3d7432', '#2a5030']);
-          tree.add(mesh(geo('cone1', () => new THREE.ConeGeometry(0.085, 0.15, 7)), mat(c), 0, 0.13, 0));
-          tree.add(mesh(geo('cone2', () => new THREE.ConeGeometry(0.065, 0.13, 7)), mat(shade(c, 0.06)), 0, 0.21, 0));
+        if (look.trees === 'palm') {
+          // a palm: a leaning, ringed trunk and a crown of drooping fronds
+          const lean = 0.25 + rng() * 0.2;
+          for (let k = 0; k < 4; k++) {
+            const seg = mesh(geo('palmseg', () => new THREE.CylinderGeometry(0.012, 0.016, 0.06, 5)), mat(k % 2 ? '#8a6a44' : '#7a5c3a'), Math.sin(lean) * k * 0.055, 0.03 + k * 0.055, 0);
+            seg.rotation.z = -lean; tree.add(seg);
+          }
+          const top = new THREE.Vector3(Math.sin(lean) * 0.22, 0.23, 0);
+          for (let k = 0; k < 6; k++) {
+            const f = mesh(geo('frond', () => new THREE.ConeGeometry(0.035, 0.17, 4).rotateZ(Math.PI / 2).translate(0.085, 0, 0).scale(1, 0.25, 1)),
+              leaf(pick(['#3f8a2e', '#4d9a35', '#367a28']), 'palm'), top.x, top.y, top.z);
+            f.rotation.set(0, k * Math.PI / 3 + rng() * 0.4, -0.45 - rng() * 0.2);
+            tree.add(f);
+          }
+          tree.add(mesh(geo('coco', () => new THREE.IcosahedronGeometry(0.014, 0)), mat('#5a4022'), top.x, top.y - 0.012, 0.012));
         } else {
-          tree.add(mesh(geo('crown', () => new THREE.IcosahedronGeometry(0.075, 0)), mat(pick(['#4c7d34', '#5b8a3a', '#3f6e2d'])), 0, 0.14, 0));
+          tree.add(mesh(geo('trunk', () => new THREE.CylinderGeometry(0.016, 0.024, 0.08, 5)), mat('#5a3b22'), 0, 0.04, 0));
+          if (look.trees === 'pine' || rng() < 0.75) {
+            const c = pick(look.trees === 'pine' ? ['#24481f', '#1f3f22', '#2a4a2a', '#2d5a27'] : ['#2d5a27', '#356b2c', '#24481f', '#3d7432', '#2a5030']);
+            const tall = look.trees === 'pine' ? 1.25 : 1;
+            tree.add(mesh(geo('cone1', () => new THREE.ConeGeometry(0.085, 0.15, 7)), leaf(c, 'conifer'), 0, 0.13, 0));
+            const top = mesh(geo('cone2', () => new THREE.ConeGeometry(0.065, 0.13, 7)), leaf(shade(c, 0.06), 'conifer'), 0, 0.21 * tall, 0);
+            top.scale.y = tall; tree.add(top);
+          } else {
+            tree.add(mesh(geo('crown', () => new THREE.IcosahedronGeometry(0.075, 0)), leaf(pick(['#4c7d34', '#5b8a3a', '#3f6e2d']), 'broad'), 0, 0.14, 0));
+          }
         }
         tree.scale.setScalar(s); tree.position.set(x, 0, z); tree.rotation.y = rng() * 6; tree.userData.sway = rng() * 6;
         g.add(tree);
       }
     } else if (terrain === 'pasture') {
       for (const [x, z] of spots(rng, 4, 0.4, 0.68, 0.18)) {
-        const bush = mesh(geo('bush', () => new THREE.IcosahedronGeometry(0.06, 0)), mat(pick(['#5f9a35', '#4f8a2e'])), x, 0.03, z);
+        const bush = mesh(geo('bush', () => new THREE.IcosahedronGeometry(0.06, 0)), leaf(pick(['#5f9a35', '#4f8a2e']), 'broad'), x, 0.03, z);
         bush.scale.set(1.3, 0.7, 1.1); g.add(bush);
       }
       for (const [x, z] of spots(rng, 4, 0.38, 0.66, 0.16)) {
@@ -410,7 +466,7 @@ const Board3D = (() => {
         const segs = inner ? [[-L, -inner], [inner, L]] : [[-L, L]];
         for (const [x0, x1] of segs) {
           if (x1 - x0 < 0.05) continue;
-          const row = mesh(new THREE.BoxGeometry(x1 - x0, 0.035, 0.05), mat(pick(['#d9b443', '#cfa63a', '#e0bd52'])), (x0 + x1) / 2, 0.018, off);
+          const row = mesh(new THREE.BoxGeometry(x1 - x0, 0.035, 0.05), leaf(pick(['#d9b443', '#cfa63a', '#e0bd52']), 'crop'), (x0 + x1) / 2, 0.018, off);
           rows.add(row);
         }
       }
@@ -435,17 +491,27 @@ const Board3D = (() => {
       kiln.position.set(kx, 0, kz); kiln.rotation.y = rng() * 6;
       g.add(kiln);
     } else if (terrain === 'mountains') {
-      for (const [x, z] of spots(rng, 4, 0.42, 0.62, 0.26)) {
-        const h = 0.3 + rng() * 0.28, r = 0.17 + rng() * 0.08;
+      const volcano = look.lava ? Math.floor(rng() * 4) : -1;
+      spots(rng, 4, 0.42, 0.62, 0.26).forEach(([x, z], n) => {
+        const fire = n === volcano;
+        const h = (fire ? 0.5 : 0.3 + rng() * 0.28), r = 0.17 + rng() * 0.08;
         const cg = new THREE.ConeGeometry(r, h, 6, 2);
         const pos = cg.attributes.position;
         for (let k = 0; k < pos.count; k++) if (pos.getY(k) < h / 2 - 0.001) { pos.setX(k, pos.getX(k) * (0.85 + rng() * 0.3)); pos.setZ(k, pos.getZ(k) * (0.85 + rng() * 0.3)); }
         cg.computeVertexNormals();
-        const peak = mesh(cg, mat(pick(['#76736f', '#6a6764', '#827e78'])), x, h / 2, z);
+        const rock = look.lava ? ['#4a4440', '#3e3936', '#55504a'] : ['#76736f', '#6a6764', '#827e78'];
+        const peak = mesh(cg, mat(pick(rock)), x, h / 2, z);
         peak.rotation.y = rng() * 6; g.add(peak);
-        const cap = mesh(new THREE.ConeGeometry(r * 0.38, h * 0.34, 6), mat('#f3f3f0'), x, h * 0.85, z);
-        cap.rotation.y = peak.rotation.y; g.add(cap);
-      }
+        if (fire) {
+          // a glowing crater at the top, and a thread of smoke rising from it
+          const glow = mesh(new THREE.ConeGeometry(r * 0.3, h * 0.16, 6), mat('#ff6a2a', { emissive: '#ff4a10', emissiveIntensity: 1.6, roughness: 0.4 }), x, h * 0.93, z, false);
+          glow.rotation.x = Math.PI; g.add(glow);
+          g.userData.vent = new THREE.Vector3(x, h + 0.02, z);
+        } else {
+          const cap = mesh(new THREE.ConeGeometry(r * 0.38, h * 0.34, 6), mat(look.lava ? '#8a8580' : '#f3f3f0'), x, h * 0.85, z);
+          cap.rotation.y = peak.rotation.y; g.add(cap);
+        }
+      });
       for (const [x, z] of spots(rng, 4, 0.36, 0.7, 0.1)) g.add(mesh(geo('rock', () => new THREE.DodecahedronGeometry(0.035, 0)), mat('#6f6b66'), x, 0.015, z));
     } else if (terrain === 'desert') {
       for (const [x, z] of spots(rng, 3, 0.42, 0.62, 0.3)) {
@@ -575,7 +641,7 @@ const Board3D = (() => {
   // Waves glinting, surf at the shore, trees in the wind, cloud shadows drifting over the island,
   // gulls, boats sailing round, smoke from the chimneys. All of it light enough for a phone.
   const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const life = { foam: [], sway: [], sheep: [], chimneys: [], gulls: [], boats: [], smoke: [], rings: [], cloudTex: null, shake: 0 };
+  const life = { foam: [], sway: [], sheep: [], chimneys: [], vents: [], snow: null, clouds: null, gulls: [], boats: [], smoke: [], rings: [], cloudTex: null, shake: 0 };
   let smokeTex = null;
   function softDot(size, inner, outer) {
     return canvasTex(size, (g, s) => {
@@ -608,7 +674,8 @@ const Board3D = (() => {
     clouds.rotation.x = -Math.PI / 2;
     clouds.position.y = TOP + 0.004;
     clouds.renderOrder = -1;                       // before the glowing marks, so they stay bright
-    scene.add(clouds);
+    life.clouds = clouds;
+    trayGroup.add(clouds);
 
     // gulls circling over the sea
     const wingGeo = new THREE.BoxGeometry(0.16, 0.006, 0.05); wingGeo.translate(0.08, 0, 0);
@@ -666,20 +733,23 @@ const Board3D = (() => {
 
   function stepLife(now, dt) {
     const t = now / 1000;
-    if (glintTex) { glintTex.offset.x -= dt * 0.017; glintTex.offset.y += dt * 0.011; }
+    const waves = wCur.waves, wind = wCur.wind, bad = Math.min(1, Math.max(0, (waves - 1.3) / 1.5));   // bad: how stormy
+    if (glintTex) { glintTex.offset.x -= dt * 0.017 * waves; glintTex.offset.y += dt * 0.011 * waves; }
     if (life.cloudTex) { life.cloudTex.offset.x += dt * 0.006; life.cloudTex.offset.y += dt * 0.0025; }
-    life.foam.forEach((f, k) => { f.material.opacity = 0.16 + 0.3 * Math.max(0, Math.sin(t * 1.15 + k * Math.PI)); });
+    life.foam.forEach((f, k) => { f.material.opacity = Math.min(0.6, (0.16 + 0.3 * Math.max(0, Math.sin(t * (1.15 + bad) + k * Math.PI))) * (0.7 + 0.3 * waves)); });
     for (const tr of life.sway) {
       const p = tr.userData.sway;
-      tr.rotation.z = Math.sin(t * 1.7 + p) * 0.045 + Math.sin(t * 0.6 + p * 2) * 0.02;
-      tr.rotation.x = Math.sin(t * 1.3 + p * 1.5) * 0.03;
+      tr.rotation.z = (Math.sin(t * (1.7 + bad) + p) * 0.045 + Math.sin(t * 0.6 + p * 2) * 0.02) * wind + bad * 0.05;
+      tr.rotation.x = Math.sin(t * 1.3 + p * 1.5) * 0.03 * wind;
     }
     for (const sh of life.sheep) sh.rotation.y += Math.sin(t * 0.35 + sh.userData.sheep) * 0.0025;
     for (const g of life.gulls) {
       const u = g.userData;
       u.a += u.speed * dt;
-      const x = Math.cos(u.a) * u.r, z = Math.sin(u.a) * u.r;
-      g.position.set(x, u.h + Math.sin(t * 0.8 + u.flap) * 0.12, z);
+      const away = Math.min(1, bad + wCur.rain * 0.6 + wCur.flakes * 0.7);   // gulls head off in bad weather
+      const x = Math.cos(u.a) * u.r * boardScale * (1 + away * 2), z = Math.sin(u.a) * u.r * boardScale * (1 + away * 2);
+      g.position.set(x, u.h + Math.sin(t * 0.8 + u.flap) * 0.12 + away * 4, z);
+      g.visible = away < 0.95;
       g.rotation.set(0, -u.a + (u.speed > 0 ? 0 : Math.PI), u.speed > 0 ? -0.25 : 0.25);
       const flap = Math.sin(t * 6 + u.flap * 2) * (Math.sin(t * 0.5 + u.flap) > -0.3 ? 0.55 : 0.08);   // flap, then glide
       u.L.rotation.z = flap; u.R.rotation.z = flap;
@@ -687,11 +757,13 @@ const Board3D = (() => {
     for (const b of life.boats) {
       const u = b.userData;
       u.a += u.speed * dt;
-      b.position.set(Math.cos(u.a) * u.r, SEA_Y + 0.012 + Math.sin(t * 1.6 + u.bob) * 0.008, Math.sin(u.a) * u.r);
-      b.rotation.set(Math.sin(t * 1.3 + u.bob) * 0.06, -u.a + (u.speed > 0 ? -Math.PI / 2 : Math.PI / 2), Math.sin(t * 1.1 + u.bob) * 0.04);
+      // in a storm the boats are safe in harbour: they slip away under the waves until it passes
+      b.position.set(Math.cos(u.a) * u.r * boardScale, SEA_Y + 0.012 + Math.sin(t * 1.6 * waves + u.bob) * 0.008 * waves - bad * 0.45, Math.sin(u.a) * u.r * boardScale);
+      b.visible = bad < 0.98;
+      b.rotation.set(Math.sin(t * 1.3 * waves + u.bob) * 0.06 * waves, -u.a + (u.speed > 0 ? -Math.PI / 2 : Math.PI / 2), Math.sin(t * 1.1 + u.bob) * 0.04);
     }
     // chimney smoke
-    for (const c of life.chimneys) if (now > c.next) { c.next = now + 1300 + Math.random() * 900; if (!document.hidden && life.smoke.length < 90) puff(c.at); }
+    for (const c of life.chimneys.concat(life.vents)) if (now > c.next) { c.next = now + 1300 + Math.random() * 900; if (!document.hidden && life.smoke.length < 90) puff(c.at); }
     life.smoke = life.smoke.filter(sp => {
       const u = sp.userData, k = (now - u.t0) / 2800;
       if (k >= 1) { fxGroup.remove(sp); sp.material.dispose(); return false; }
@@ -750,6 +822,188 @@ const Board3D = (() => {
       const a = life.shake * 0.12;
       updateCamera();
       camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a;
+    }
+  }
+
+  // ------------------------------------------------------------ themes, seasons and weather
+  // The island's theme sets the sea, sand and trees. The season tints the land and the leaves and
+  // brings snow; the weather dims the sun, brings rain, snow, fog or a storm with lightning.
+  // Changes fade in over a couple of seconds.
+  const THEME_LOOK = {
+    classic:  { water: ['#2d6f93', '#245f80', '#3a82a6', '#2a6889'], sand: '#d9c592', side: '#ffffff', foam: '#f4fbff', trees: 'mixed', snow: true },
+    tropical: { water: ['#1f9fb2', '#188a9c', '#3cbccb', '#26a8b8'], sand: '#f3e7c4', side: '#fff0d8', foam: '#ffffff', trees: 'palm', snow: false },
+    northern: { water: ['#2b566a', '#224a5c', '#36667c', '#2c5c70'], sand: '#aaa597', side: '#bdb8b4', foam: '#e6f0f4', trees: 'pine', snow: true },
+    volcanic: { water: ['#22485f', '#1c3c50', '#2c5872', '#244d65'], sand: '#4a4440', side: '#6e625c', foam: '#dfe8ec', trees: 'mixed', snow: true, lava: true },
+  };
+  const SEASON_LOOK = {
+    spring: { sun: '#fff0d8', sunI: 2.75, hemi: '#f2f0dc', hemiI: 0.9, tint: { forest: '#eaffe0', pasture: '#e4ffd0', fields: '#a8dc78', hills: '#f4ffe8' }, broad: ['#7cc04a', 0.35], conifer: null, crop: ['#86bf52', 0.7], snow: 0 },
+    summer: { sun: '#ffd7a3', sunI: 2.85, hemi: '#ffe6c4', hemiI: 0.85, tint: {}, broad: null, conifer: null, snow: 0 },
+    autumn: { sun: '#ffbe7a', sunI: 2.6, hemi: '#ffd8ac', hemiI: 0.82, tint: { forest: '#f0d8b0', pasture: '#f2dc9c', hills: '#fff0e0' }, broad: 'autumn', conifer: null, snow: 0 },
+    winter: { sun: '#e6eeff', sunI: 2.35, hemi: '#dde8f6', hemiI: 0.95, tint: { forest: '#c4cfd6', pasture: '#c8d2c8', fields: '#a49484', hills: '#cfc6c2', mountains: '#dde2ea', desert: '#ece6dc' }, broad: ['#6e5a46', 0.75], conifer: ['#e4ecf2', 0.35], crop: ['#d8d6d0', 0.8], snow: 1 },
+  };
+  const AUTUMN = ['#c9622a', '#d98c2b', '#b8452a', '#e0b040', '#a86a2a'];
+  const WEATHER_LOOK = {
+    clear: { sun: 1, hemi: 1, grey: 0, rain: 0, flakes: 0, fog: 0, wind: 1, waves: 1 },
+    rain:  { sun: 0.42, hemi: 0.85, grey: 0.5, rain: 0.6, flakes: 0, fog: 0, wind: 1.6, waves: 1.6 },
+    storm: { sun: 0.26, hemi: 0.66, grey: 0.65, rain: 1, flakes: 0, fog: 0, wind: 2.8, waves: 3 },
+    fog:   { sun: 0.55, hemi: 1.0, grey: 0.45, rain: 0, flakes: 0, fog: 1, wind: 0.6, waves: 0.7 },
+    snow:  { sun: 0.6, hemi: 1.0, grey: 0.35, rain: 0, flakes: 1, fog: 0, wind: 0.8, waves: 0.9 },
+  };
+  const GREY = new THREE.Color('#c0c8d4');
+  let world = { theme: 'classic', season: 'summer', weather: 'clear' }, worldKey = '', worldSnap = true;
+  // where the look is now (cur) and where it is heading (to)
+  const mk = () => ({ sunC: new THREE.Color('#ffd7a3'), hemiC: new THREE.Color('#ffe6c4'), sunI: 2.85, hemiI: 0.85, snow: 0, rain: 0, flakes: 0, fog: 0, wind: 1, waves: 1, grey: 0 });
+  const wCur = mk(), wTo = mk();
+  const tintTo = {};                               // terrain -> colour its texture is multiplied by
+  const leaves = new Map();                        // leaf material -> { kind, base colour, target colour }
+  let bolt = 0, nextBolt = 0;
+
+  function leaf(color, kind) {
+    const m = mat(color);
+    if (!leaves.has(m)) leaves.set(m, { kind, base: new THREE.Color(color), to: new THREE.Color(color) });
+    return m;
+  }
+  let snowMaterial = null;
+  function snowMat() {
+    if (!snowMaterial) {
+      const tex = canvasTex(256, (g, s) => {
+        const rng = mulberry(31);
+        g.fillStyle = '#8c8c8c'; g.fillRect(0, 0, s, s);   // grey = thin snow, white = deep (an alpha map reads brightness)
+        speckle(g, s, ['#ffffff'], 260, 6, 22, 0.9, rng);
+        speckle(g, s, ['#ffffff'], 900, 1, 4, 1, rng);
+      }, 1);
+      tex.colorSpace = THREE.NoColorSpace;
+      snowMaterial = new THREE.MeshStandardMaterial({ color: '#f6f9ff', alphaMap: tex, transparent: true, opacity: 0, roughness: 0.9, depthWrite: false });
+    }
+    return snowMaterial;
+  }
+  function applyTheme(theme) {
+    const look = THEME_LOOK[theme];
+    if (applyTheme.cur === theme) return;
+    applyTheme.cur = theme;
+    paintWater(waterTex.image.getContext('2d'), waterTex.image.width, look.water);
+    waterTex.needsUpdate = true;
+    if (!shoreMat) shoreMat = new THREE.MeshStandardMaterial({ color: look.sand, roughness: 1 });
+    shoreMat.color.set(look.sand);
+    terrainMats().side.color.set(look.side);
+  }
+
+  // the page tells us the theme, season and weather on every redraw
+  function setWorld(w) {
+    if (!api.ok) return;
+    const key = JSON.stringify(w);
+    if (key === worldKey && !worldSnap) return;
+    worldKey = key; world = w;
+    const look = THEME_LOOK[w.theme] || THEME_LOOK.classic;
+    const sl = !look.snow && w.season === 'winter' ? SEASON_LOOK.spring : SEASON_LOOK[w.season] || SEASON_LOOK.summer;
+    const wl = WEATHER_LOOK[w.weather] || WEATHER_LOOK.clear;
+    wTo.sunC.set(sl.sun).lerp(GREY, wl.grey); wTo.hemiC.set(sl.hemi).lerp(GREY, wl.grey * 0.6);
+    wTo.sunI = sl.sunI * wl.sun; wTo.hemiI = sl.hemiI * wl.hemi;
+    wTo.snow = look.snow ? sl.snow : 0;
+    Object.assign(wTo, { rain: reduceMotion ? 0 : wl.rain, flakes: reduceMotion ? 0 : wl.flakes, fog: wl.fog, wind: wl.wind, waves: wl.waves, grey: wl.grey });
+    for (const t of Object.keys(TERRAIN)) tintTo[t] = new THREE.Color(sl.tint[t] || '#ffffff');
+    let n = 0;
+    for (const [, L] of leaves) {
+      const rule = sl[L.kind] || null;
+      L.to.copy(L.base);
+      if (rule === 'autumn') L.to.lerp(new THREE.Color(AUTUMN[n++ % AUTUMN.length]), 0.8);
+      else if (rule) L.to.lerp(new THREE.Color(rule[0]), rule[1]);
+    }
+  }
+
+  // rain streaks, snowflakes and drifting fog banks
+  const RAIN_N = 900, FLAKE_N = 650, FOG_N = 13;
+  let rain, flakes, fogBanks = [];
+  function buildWeather() {
+    const rp = new Float32Array(RAIN_N * 6);
+    rain = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#c8d8ec', transparent: true, opacity: 0.4, depthWrite: false }));
+    rain.geometry.setAttribute('position', new THREE.BufferAttribute(rp, 3));
+    rain.frustumCulled = false;
+    for (let i = 0; i < RAIN_N; i++) dropAt(rp, i, Math.random() * 5);
+    rain.geometry.setDrawRange(0, 0);
+    scene.add(rain);
+    const fp = new Float32Array(FLAKE_N * 3);
+    for (let i = 0; i < FLAKE_N; i++) { const [x, z] = randXZ(); fp.set([x, TOP + Math.random() * 4, z], i * 3); }
+    flakes = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ map: softDot(32, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)'), size: 0.075, transparent: true, opacity: 0, depthWrite: false }));
+    flakes.geometry.setAttribute('position', new THREE.BufferAttribute(fp, 3));
+    flakes.frustumCulled = false;
+    flakes.geometry.setDrawRange(0, 0);
+    scene.add(flakes);
+    const fogTex = softDot(128, 'rgba(236,240,244,1)', 'rgba(236,240,244,0)');
+    for (let k = 0; k < FOG_N; k++) {
+      const m = new THREE.Mesh(geo('fogbank', () => new THREE.PlaneGeometry(6.5, 4.5).rotateX(-Math.PI / 2)), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, opacity: 0, depthWrite: false }));
+      m.userData = { x: (Math.random() - 0.5) * 14, z: (Math.random() - 0.5) * 11, y: 0.25 + Math.random() * 0.5, v: 0.12 + Math.random() * 0.12 };
+      m.visible = false;
+      scene.add(m); fogBanks.push(m);
+    }
+  }
+  function randXZ() { const R = FRAME_IN * boardScale * 1.05, a = Math.random() * Math.PI * 2, r = R * Math.sqrt(Math.random()); return [Math.cos(a) * r, Math.sin(a) * r]; }
+  function dropAt(arr, i, y) {
+    const [x, z] = randXZ();
+    arr.set([x, TOP + y, z, x - 0.04, TOP + y + 0.24, z], i * 6);
+  }
+
+  function stepWorld(now, dt) {
+    if (!rain) return;
+    const f = worldSnap ? 1 : 1 - Math.exp(-dt * 1.4);
+    worldSnap = false;
+    wCur.sunC.lerp(wTo.sunC, f); wCur.hemiC.lerp(wTo.hemiC, f);
+    for (const k of ['sunI', 'hemiI', 'snow', 'rain', 'flakes', 'fog', 'wind', 'waves', 'grey']) wCur[k] += (wTo[k] - wCur[k]) * f;
+    const tm = terrainMats();
+    for (const t of Object.keys(tintTo)) tm[t].color.lerp(tintTo[t], f);
+    for (const [m, L] of leaves) m.color.lerp(L.to, f);
+    if (snowMaterial) snowMaterial.opacity = wCur.snow * 0.92;
+    // lightning: a double flicker every so often in a storm, thunder a moment later
+    if (world.weather === 'storm' && !reduceMotion) {
+      if (!nextBolt) nextBolt = now + 3000 + Math.random() * 5000;
+      if (now > nextBolt) {
+        nextBolt = now + 7000 + Math.random() * 9000;
+        bolt = 1;
+        setTimeout(() => { bolt = Math.max(bolt, 0.8); }, 140);
+        setTimeout(() => api.onThunder && api.onThunder(), 500 + Math.random() * 1200);
+      }
+    } else nextBolt = 0;
+    bolt = Math.max(0, bolt - dt * 7);
+    sunLight.color.copy(wCur.sunC); sunLight.intensity = wCur.sunI + bolt * 3;
+    hemiLight.color.copy(wCur.hemiC); hemiLight.intensity = wCur.hemiI + bolt * 2.2;
+    fillLight.intensity = 0.4 * (0.6 + 0.4 * wCur.hemiI / 0.85);
+    // rain
+    const rp = rain.geometry.attributes.position.array, nr = Math.round(RAIN_N * wCur.rain);
+    if (nr > 0) {
+      const fall = dt * (6 + wCur.wind), drift = dt * 0.3 * wCur.wind;
+      for (let i = 0; i < nr; i++) {
+        const o = i * 6;
+        rp[o + 1] -= fall; rp[o + 4] -= fall; rp[o] -= drift; rp[o + 3] -= drift;
+        if (rp[o + 1] < TOP) dropAt(rp, i, 4 + Math.random());
+      }
+      rain.geometry.attributes.position.needsUpdate = true;
+      rain.material.opacity = 0.18 + 0.27 * wCur.rain;
+    }
+    rain.geometry.setDrawRange(0, nr * 2);
+    // snowflakes
+    const fp = flakes.geometry.attributes.position.array, nf = Math.round(FLAKE_N * Math.min(1, wCur.flakes * 1.2));
+    if (nf > 0) {
+      const t = now / 1000;
+      for (let i = 0; i < nf; i++) {
+        const o = i * 3;
+        fp[o + 1] -= dt * (0.32 + (i % 7) * 0.03);
+        fp[o] += Math.sin(t * 0.7 + i) * dt * 0.12; fp[o + 2] += Math.cos(t * 0.5 + i * 1.3) * dt * 0.08;
+        if (fp[o + 1] < TOP) { const [x, z] = randXZ(); fp[o] = x; fp[o + 1] = TOP + 3.5 + Math.random(); fp[o + 2] = z; }
+      }
+      flakes.geometry.attributes.position.needsUpdate = true;
+    }
+    flakes.material.opacity = Math.min(1, wCur.flakes * 1.1);
+    flakes.geometry.setDrawRange(0, nf);
+    // fog banks drifting across
+    for (const m of fogBanks) {
+      const u = m.userData, op = wCur.fog * 0.62;
+      m.visible = op > 0.01;
+      if (!m.visible) continue;
+      u.x += u.v * dt;
+      const R = 8 * boardScale;
+      if (u.x > R) { u.x = -R; u.z = (Math.random() - 0.5) * 11 * boardScale; }
+      m.position.set(u.x, TOP + u.y, u.z);
+      m.material.opacity = op * Math.min(1, (R - Math.abs(u.x)) / 2);
     }
   }
 
@@ -877,8 +1131,8 @@ const Board3D = (() => {
   function fitDist() {
     const pts = [];
     for (let i = 0; i < 6; i++) {
-      const a = i * Math.PI / 3;
-      for (const y of [0.26, -0.32]) pts.push(new THREE.Vector3(FRAME_OUT * Math.cos(a), y, FRAME_OUT * Math.sin(a)));
+      const a = i * Math.PI / 3, R = FRAME_OUT * boardScale;
+      for (const y of [0.26, -0.32]) pts.push(new THREE.Vector3(R * Math.cos(a), y, R * Math.sin(a)));
     }
     // the free part of the screen, between the floating panels, in -1..1 screen units
     const m = 0.03;
@@ -1040,7 +1294,7 @@ const Board3D = (() => {
   function loop(now) {
     requestAnimationFrame(loop);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (waterTex) { waterTex.offset.x += dt * 0.012; waterTex.offset.y += dt * 0.006; }
+    if (waterTex) { waterTex.offset.x += dt * 0.012 * wCur.waves; waterTex.offset.y += dt * 0.006 * wCur.waves; }
     const pulse = 0.55 + 0.45 * Math.sin(now / 260);
     markGroup.children.forEach(m => { if (m.userData.pulse) { m.material.opacity = 0.35 + 0.6 * pulse; } });
     flashes = flashes.filter(f => {
@@ -1049,6 +1303,7 @@ const Board3D = (() => {
       f.mesh.material.opacity = Math.min(1, left / 900) * (0.65 + 0.35 * Math.sin(now / 120));
       return true;
     });
+    stepWorld(now, dt);
     stepLife(now, dt);
     stepDice(now);
 
@@ -1076,8 +1331,10 @@ const Board3D = (() => {
     const drop = pieceGroup.children.find(p => p.userData.drop);
     return { pieces: pieceGroup.children.length, dropping: pieceGroup.children.filter(p => p.userData.drop).length, dropY: drop ? +drop.position.y.toFixed(3) : null,
       smoke: life.smoke.length, chimneys: life.chimneys.length, rings: life.rings.length, foam: life.foam.length, sway: life.sway.length, gulls: life.gulls.length, boats: life.boats.length,
-      intro: !!introAnim, shake: life.shake, celebrating: !!api.celebrating };
+      intro: !!introAnim, shake: life.shake, celebrating: !!api.celebrating,
+      world: { ...world }, scale: boardScale, hexes: GEO.hexes.length, rain: rain ? rain.geometry.drawRange.count / 2 : 0, flakes: flakes ? flakes.geometry.drawRange.count : 0,
+      fog: +wCur.fog.toFixed(2), snow: snowMaterial ? +snowMaterial.opacity.toFixed(2) : 0, sunI: +sunLight.intensity.toFixed(2), vents: life.vents.length, leaves: leaves.size };
   }
 
-  return Object.assign(api, { status, screenOf, celebrate, init, build, syncPieces, setMarks, flash, roll, showDice, resize, setInsets, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
+  return Object.assign(api, { setWorld, status, screenOf, celebrate, init, build, syncPieces, setMarks, flash, roll, showDice, resize, setInsets, resetView, zoomBy, nearest, hexAt, iconFor, isRolling: () => !!diceAnim });
 })();

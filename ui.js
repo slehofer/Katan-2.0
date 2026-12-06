@@ -11,8 +11,11 @@
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const OPTS_KEY = 'hexhold-opts';
+function loadOpts() { try { return { ...DEFAULT_OPTS, ...JSON.parse(localStorage.getItem(OPTS_KEY)) }; } catch (e) { return { ...DEFAULT_OPTS }; } }
 const ui = {
-  modal: null, names: ['', '', '', ''], count: 3, rolling: false, selected: null, drag: null, discard: null,
+  modal: null, names: ['', '', '', '', '', ''], colors: [0, 1, 2, 3, 4, 5], opts: loadOpts(),
+  count: 3, rolling: false, selected: null, drag: null, discard: null,
   seenSteal: null, toastTimer: 0, drawer: null, winnerClosed: false, prevHand: null, seenGain: null,
   seenTurn: null, seenRoll: null,
   online: null,                       // { code, room, seat, unwatch } while in an online room
@@ -89,14 +92,38 @@ function renderTop() {
   }
   const room = ui.online ? `<span class="net ${ui.connected ? '' : 'off'}" title="${ui.connected ? 'Online room' : 'Connection lost: trying again…'}">● ${ui.online.code}</span>` : '';
   $('topbar').innerHTML = `
-    <div class="brand">⬢ <span class="name">Hexhold</span><small>${phase}</small>${room}</div>
-    <div class="chips">${chips}</div>
+    <div class="brand">⬢ <span class="name">Hexhold</span><small>${phase}</small>${weatherChip()}${room}</div>
+    <div class="chips ${S && S.players.length > 4 ? 'many' : ''}">${chips}</div>
     <div class="topBtns">
       ${S ? `<button class="iconBtn ${ui.drawer === 'log' ? 'primary' : ''}" data-act="drawer" data-tab="log" title="Game log">📖 <span class="lbl">Log</span></button>` : ''}
       <button class="iconBtn musicBtn ${Music.on ? "" : "off"}" data-act="music" title="${Music.on ? "Sound on: click to mute" : "Sound off: click to turn on"}">${Music.on ? "🔊" : "🔇"}</button>
       <button class="iconBtn" data-act="rules" title="Rules">? <span class="lbl">Rules</span></button>
       <button class="iconBtn" data-act="menu" title="Menu">☰ <span class="lbl">Menu</span></button>
     </div>`;
+}
+
+// The season and weather, next to the round. The tooltip says what they do to the rules.
+function weatherChip() {
+  if (!S || !weatherOn() || S.phase === 'setup') return '';
+  const s = season(), w = WEATHER[weather()], rules = weatherRules();
+  const tip = [`${s.name}, round ${(S.round - 1) % ROUNDS_PER_SEASON + 1} of ${ROUNDS_PER_SEASON}. ${w.name}.`];
+  if (rules) {
+    if (s.key !== 'summer') tip.push(s.effect);
+    if (w.effect) tip.push(w.effect);
+    if (tip.length === 1) tip.push('No effect on the rules right now.');
+  } else tip.push('Weather only changes the look in this game.');
+  const live = rules && (s.key !== 'summer' || w.effect);
+  return `<span class="wx ${live ? 'live' : ''}" data-act="weatherInfo" title="${esc(tip.join(' '))}">${s.icon}<span class="lbl"> ${s.name}</span> · ${w.icon}</span>`;
+}
+function weatherText() {
+  const s = season(), w = WEATHER[weather()];
+  const parts = [`<b>${s.icon} ${s.name}</b> (round ${(S.round - 1) % ROUNDS_PER_SEASON + 1} of ${ROUNDS_PER_SEASON}) · <b>${w.icon} ${w.name}</b>`];
+  if (weatherRules()) {
+    if (s.key !== 'summer') parts.push(s.effect);
+    if (w.effect) parts.push(w.effect);
+    if (parts.length === 1) parts.push('Nothing changes the rules right now.');
+  } else parts.push('In this game the weather only changes how the island looks.');
+  return parts.join('<br>');
 }
 
 // ================================================================ bottom dock
@@ -281,9 +308,13 @@ function renderTileCard() {
   if (!S || ui.selected === null) { el.classList.add('hidden'); return; }
   const h = GEO.hexes[ui.selected], t = S.tiles[h.id], T = TERRAIN[t.terrain];
   const owners = h.verts.map(buildingAt).filter(Boolean);
+  const sk = weatherRules() && S.phase === 'play' ? season().key : null;
+  const note = T.res === 'grain' && sk === 'winter' ? ' <b>❄️ Frozen in winter: no Grain.</b>'
+    : T.res === 'grain' && sk === 'autumn' ? ' <b>🍂 Harvest: +1 Grain per building.</b>'
+    : T.res === 'wool' && sk === 'spring' ? ' <b>🌱 Lambing: +1 Wool per building.</b>' : '';
   el.innerHTML = `<button class="small x" data-act="closeTile" title="Close">✕</button>
     <b>${T.name}</b>${t.num ? ` · <b>${t.num}</b> <span class="hint">(${pips(t.num)}/36 per roll)</span>` : ''}
-    <div class="hint">${T.res ? `Produces ${resIcon(T.res)} ${RES_INFO[T.res].name}.` : 'Produces nothing.'}${S.bandit === h.id ? ' <b>The Bandit is here: no production.</b>' : ''}</div>
+    <div class="hint">${T.res ? `Produces ${resIcon(T.res)} ${RES_INFO[T.res].name}.` : 'Produces nothing.'}${S.bandit === h.id ? ' <b>The Bandit is here: no production.</b>' : note}</div>
     ${owners.length ? `<div class="hint">${owners.map(b => `<span class="dot" style="--pc:${S.players[b.owner].color}"></span> ${esc(S.players[b.owner].name)}'s ${PIECES[b.kind].name}`).join('<br>')}</div>` : ''}`;
   el.classList.remove('hidden');
 }
@@ -348,6 +379,8 @@ function rulesHtml() {
   <p><b>Goal:</b> be the first to reach <b>${WIN_VP} victory points</b> on your own turn.</p>
   <h3>The island</h3>
   <p>19 tiles: Forest 🪵, Hills 🧱, Pasture 🐑, Fields 🌾, Mountains 🪨 and one Desert. Each tile except the Desert has a number from 2 to 12. The dots under a number show how often it comes up. Red 6 and 8 are the most common.</p>
+  <p><b>5 or 6 players</b> play on the big island: 30 tiles with two Deserts, 11 harbours, ${Object.values(DEV).reduce((s, d) => s + d.count, 0) + Object.values(BIG.extraDev).reduce((a, b) => a + b, 0)} development cards and ${BIG.bank} of each resource in the bank.</p>
+  <p>A <b>fair map</b> (an option when starting) keeps tiles of the same kind apart, keeps any corner from getting too rich, and gives every resource a fair share of the good numbers.</p>
   <p><b>Villages and Towns stand on the corners</b> where up to three tiles meet, and produce from every tile they touch. <b>Roads run along the sides</b> between corners.</p>
   <h3>Setup</h3>
   <p>In turn each player places a Village and a Road touching it. Then a second pair goes down in reverse order (last player first). <b>Distance rule:</b> a Village can never stand on a corner next to another Village or Town. Your second Village collects 1 card from each tile around it.</p>
@@ -369,7 +402,13 @@ function rulesHtml() {
   <p>Play at most one per turn, any time during your turn (even before rolling), but not on the turn you bought it. ${Object.values(DEV).map(d => `<b>${d.name}</b> (${d.count}): ${d.text}`).join(' ')}</p>
   <h3>Special cards</h3>
   <p><b>Longest Road (2 VP):</b> the first player with an unbroken road of 5 or more. Another player takes it only with a longer road. <b>Largest Army (2 VP):</b> the first player to play 3 Knights. Another player takes it by playing more.</p>
-  <p>Pieces per player: 15 roads, 5 villages, 4 towns. The bank holds 19 of each resource. If the bank can't pay everyone owed a resource, nobody gets that resource (unless only one player is owed it).</p>
+  <p>Pieces per player: 15 roads, 5 villages, 4 towns. The bank holds 19 of each resource (24 on the big island). If the bank can't pay everyone owed a resource, nobody gets that resource (unless only one player is owed it).</p>
+  <h3>Seasons and weather</h3>
+  <p>Every ${ROUNDS_PER_SEASON} rounds the season changes, starting with spring, and every round brings new weather. Whoever starts the game decides what they do: <b>Off</b>, <b>Looks only</b> (the island changes, the rules don't), or <b>Affects play</b>:</p>
+  <ul>${SEASONS.map(s => `<li>${s.icon} <b>${s.name}:</b> ${s.effect}</li>`).join('')}
+    ${Object.values(WEATHER).filter(w => w.effect).map(w => `<li>${w.icon} <b>${w.name}:</b> ${w.effect}</li>`).join('')}
+    <li>Clear skies, rain and snow change nothing.</li></ul>
+  <p>The season and weather are shown at the top left, next to the round. Click them for details.</p>
   <div class="footer"><button class="primary" data-act="closeModal">Got it</button></div>`;
 }
 
@@ -381,11 +420,33 @@ function stepper(sel, max, side, label) {
 const stepHead = () => `<div class="stepper"><span></span>${RES.map(r => `<div class="head">${resIcon(r)}<br>${RES_INFO[r].name}</div>`).join('')}</div>`;
 const resOptions = (sel, filter) => RES.filter(r => !filter || filter(r)).map(r => `<option value="${r}" ${r === sel ? 'selected' : ''}>${resIcon(r)} ${RES_INFO[r].name}</option>`).join('');
 
+// The game options: fair map, seasons and weather, how the island looks. Shown in the menu for a
+// game on this PC, and in the lobby of an online room, where only the host can change them.
+function optsHtml(o, canEdit) {
+  const seg = (k, choices) => `<div class="seg">${choices.map(([v, label, tip]) => {
+    const on = String(o[k]) === String(v);
+    return `<button class="small ${on ? 'primary' : ''}" ${canEdit ? `data-act="setOpt" data-k="${k}" data-v="${v}"` : 'disabled'} title="${esc(tip || '')}">${label}</button>`;
+  }).join('')}</div>`;
+  return `<div class="opts">
+    <div class="optRow"><span class="optLbl">⚖️ Map</span>${seg('fair', [[false, 'Random', 'Tiles and numbers at random (red 6 and 8 never touch)'], [true, 'Fair', 'Same tiles kept apart, no corner too rich, good numbers shared fairly']])}</div>
+    <div class="optRow"><span class="optLbl">🌦 Weather</span>${seg('weather', [['off', 'Off', 'Always clear summer'], ['look', 'Looks only', 'Seasons and weather change the island, not the rules'], ['play', 'Affects play', 'Winter freezes the Fields, storms close the harbours, and more (see Rules)']])}</div>
+    <div class="optRow"><span class="optLbl">🏝 Island</span>${seg('theme', Object.entries(THEMES).map(([k, t]) => [k, t.name]))}</div>
+  </div>`;
+}
+// the next colour (from c on) that nobody else has taken
+function nextColor(c, taken) {
+  for (let k = 1; k <= COLORS.length; k++) { const n = (c + k) % COLORS.length; if (!taken.includes(n)) return n; }
+  return c;
+}
+const colorDot = (c, act, i, tip) => act
+  ? `<button class="dot pick" style="--pc:${COLORS[c]}" data-act="${act}" data-i="${i}" title="${esc(tip || `${COLOR_NAMES[c]}: click for another colour`)}"></button>`
+  : `<span class="dot" style="--pc:${COLORS[c]}" title="${COLOR_NAMES[c]}"></span>`;
+
 function menuHtml() {
   const m = ui.modal, saved = loadSave(), canContinue = saved && saved.phase !== 'over';
   const inputs = [];
   for (let i = 0; i < ui.count; i++) {
-    inputs.push(`<div class="row"><span class="dot" style="--pc:${COLORS[i]}"></span>
+    inputs.push(`<div class="row">${colorDot(ui.colors[i], 'pickColor', i)}
       <input data-name="${i}" maxlength="16" placeholder="Player ${i + 1}" value="${esc(ui.names[i])}"></div>`);
   }
   let online;
@@ -408,9 +469,11 @@ function menuHtml() {
     <div class="menuCols">
       <div class="box"><h4>🖥 Everyone on this PC</h4>
         <div class="row">Players:
-          ${[2, 3, 4].map(n => `<button class="small ${n === ui.count ? 'primary' : ''}" data-act="setCount" data-n="${n}">${n}</button>`).join('')}
+          ${[2, 3, 4, 5, 6].map(n => `<button class="small ${n === ui.count ? 'primary' : ''}" data-act="setCount" data-n="${n}" ${n > 4 ? 'title="5–6 players play on the big island"' : ''}>${n}</button>`).join('')}
         </div>
         <div class="playerInputs">${inputs.join('')}</div>
+        ${ui.count > 4 ? '<p class="hint">The big island: 30 tiles, more harbours and cards.</p>' : ''}
+        ${optsHtml(ui.opts, true)}
         <div class="row">
           ${canContinue ? '<button data-act="continue">Continue saved game</button>' : ''}
           <button class="primary" data-act="start">Start</button>
@@ -426,6 +489,17 @@ function menuHtml() {
     </div></div>`;
 }
 
+// each seat's colour (an index into COLORS): the one picked, or the seat's default, never two alike
+function seatColors(seats) {
+  const out = [];
+  seats.forEach((s, i) => {
+    let c = Number.isInteger(s.color) ? s.color : i;
+    if (out.includes(c)) c = nextColor(c, out);
+    out.push(c);
+  });
+  return out;
+}
+
 function roomLink(code) {
   const u = new URL(location.href);
   u.search = '';
@@ -439,12 +513,15 @@ function lobbyHtml() {
   if (room === undefined) return `<div class="modal"><h2>Connecting…</h2><p>Opening room <b>${o.code}</b>.</p>
     <div class="footer"><button data-act="leaveRoom">Cancel</button></div></div>`;
   const host = room.host === Net.myId;
-  const seats = [0, 1, 2, 3].map(i => {
+  const colors = seatColors(room.seats);
+  const seats = Array.from({ length: MAX_PLAYERS }, (_, i) => {
     const s = room.seats[i];
-    if (!s) return `<div class="seat empty"><span class="dot" style="--pc:${COLORS[i]}"></span><span class="hint">Free seat</span></div>`;
-    return `<div class="seat"><span class="dot" style="--pc:${COLORS[i]}"></span><b>${esc(s.name)}</b>
-      ${s.id === Net.myId ? '<span class="vpTag">you</span>' : ''}${s.id === room.host ? '<span class="hint">host</span>' : ''}</div>`;
+    if (!s) return `<div class="seat empty"><span class="hint">Free seat</span></div>`;
+    const mine = s.id === Net.myId;
+    return `<div class="seat">${colorDot(colors[i], mine ? 'pickSeatColor' : null, i, 'Your colour: click for another')}<b>${esc(s.name)}</b>
+      ${mine ? '<span class="vpTag">you</span>' : ''}${s.id === room.host ? '<span class="hint">host</span>' : ''}</div>`;
   }).join('');
+  const ro = { ...DEFAULT_OPTS, ...(room.opts || {}) };
   const hostName = (room.seats.find(s => s.id === room.host) || {}).name || 'the host';
   return `<div class="modal">
     <h2>Room <span class="roomCode">${o.code}</span></h2>
@@ -452,6 +529,8 @@ function lobbyHtml() {
     <div class="row"><input readonly value="${esc(roomLink(o.code))}" style="flex:1" data-select>
       <button data-act="copyLink">Copy link</button></div>
     <div class="seats">${seats}</div>
+    ${room.seats.length > 4 ? '<p class="hint">5–6 players: you will play on the big island.</p>' : ''}
+    <div class="box"><h4>Game options${host ? '' : ` <span class="hint">· ${esc(hostName)} chooses</span>`}</h4>${optsHtml(ro, host)}</div>
     <div class="footer"><button data-act="leaveRoom">Leave</button>
       ${host
         ? `<span class="hint">${room.seats.length < 2 ? 'Waiting for at least one more player…' : 'Everyone in? Then start.'}</span>
@@ -583,8 +662,14 @@ function autoKind() {
   if (S.pending && S.pending.type === 'roads') return 'road';
   return null;
 }
+// what the island should look like: its theme, the season and the weather
+function worldNow() {
+  const on = weatherOn();
+  return { theme: opts().theme, season: on ? season().key : "summer", weather: on ? weather() : "clear" };
+}
 function renderBoard() {
   if (!S || !Board3D.ok) return;
+  Board3D.setWorld(worldNow());
   Board3D.build();
   Board3D.syncPieces();
   const hidden = ui.modal || S.awaitingHandoff;
@@ -601,6 +686,7 @@ function render() {
   renderTop(); renderDock(); renderCostCard(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
   layout();
   renderBoard();
+  Music.ambience(worldNow().weather);
   if (!S) return;
   playSounds();
   // a new turn: say whose it is
@@ -794,13 +880,13 @@ function onRoomValue(code, room) {
     const seated = room.seats.some(s => s.id === Net.myId);
     if (!seated) {
       if (room.status !== 'lobby') { leaveRoom(`The game in room ${code} has already started.`); return; }
-      if (room.seats.length >= 4) { leaveRoom(`Room ${code} is full (4 players).`); return; }
+      if (room.seats.length >= MAX_PLAYERS) { leaveRoom(`Room ${code} is full (${MAX_PLAYERS} players).`); return; }
       const name = myName() || `Player ${room.seats.length + 1}`;
       // show the room first: Firebase may report the joined room while update() is still starting,
       // and drawing the older copy after that would hide the new seat
       adoptRoom(room);
       Net.update(code, r => {
-        if (!r || r.status !== 'lobby' || r.seats.length >= 4 || r.seats.some(s => s.id === Net.myId)) return;
+        if (!r || r.status !== 'lobby' || r.seats.length >= MAX_PLAYERS || r.seats.some(s => s.id === Net.myId)) return;
         r.seats.push({ id: Net.myId, name });
         return r;
       }).then(res => { if (ui.online && ui.online.code === code && res.room) adoptRoom(res.room); }).catch(() => {});
@@ -935,6 +1021,7 @@ window.addEventListener('pointercancel', () => { if (ui.drag) endDrag(); });
 document.addEventListener('dragstart', e => e.preventDefault());
 
 Board3D.canOrbit = () => !ui.drag;
+Board3D.onThunder = () => Music.sfx("thunder");
 Board3D.onClick = (x, y) => {
   if (!S || ui.modal || S.awaitingHandoff) return;
   const kind = autoKind();
@@ -953,14 +1040,47 @@ const ACTIONS = {
   menu: () => { ui.modal = 'menu'; render(); },
   music: () => { Music.toggle(); render(); },
   closeModal: () => { ui.modal = ui.modal === 'rules' && ui.prevModal === 'menu' ? 'menu' : null; ui.prevModal = null; render(); },
-  setCount: d => { ui.count = +d.n; render(); },
+  setCount: d => {
+    ui.count = +d.n;
+    for (let i = 1; i < ui.count; i++) { const before = ui.colors.slice(0, i); if (before.includes(ui.colors[i])) ui.colors[i] = nextColor(ui.colors[i], before); }
+    render();
+  },
+  pickColor: d => {
+    const i = +d.i, taken = ui.colors.slice(0, ui.count).filter((_, k) => k !== i);
+    ui.colors[i] = nextColor(ui.colors[i], taken);
+    render();
+  },
+  pickSeatColor: () => Net.update(ui.online.code, r => {
+    if (!r || r.status !== 'lobby') return;
+    const me = r.seats.findIndex(s => s.id === Net.myId);
+    if (me < 0) return;
+    const cols = seatColors(r.seats);
+    cols[me] = nextColor(cols[me], cols.filter((_, k) => k !== me));
+    r.seats.forEach((s, k) => { s.color = cols[k]; });
+    return r;
+  }).then(res => res.room && adoptRoom(res.room)),
+  setOpt: d => {
+    const v = d.v === 'true' ? true : d.v === 'false' ? false : d.v;
+    if (ui.online && ui.online.room && ui.online.room.status === 'lobby') {
+      Net.update(ui.online.code, r => {
+        if (!r || r.status !== 'lobby' || r.host !== Net.myId) return;
+        r.opts = { ...DEFAULT_OPTS, ...(r.opts || {}), [d.k]: v };
+        return r;
+      }).then(res => res.room && adoptRoom(res.room));
+      return;
+    }
+    ui.opts[d.k] = v;
+    try { localStorage.setItem(OPTS_KEY, JSON.stringify(ui.opts)); } catch (e) { /* storage unavailable */ }
+    render();
+  },
+  weatherInfo: () => { if (S) toast(weatherText()); },
   start: () => {
     if (ui.online) leaveRoom();
     const names = [];
     for (let i = 0; i < ui.count; i++) names.push(ui.names[i].trim() || `Player ${i + 1}`);
     ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null; ui.notice = '';
     Board3D.resetView();                           // before the new island is drawn, so its fly-over can play
-    newGame(names);
+    newGame(names, ui.colors.slice(0, ui.count).map(c => COLORS[c]), ui.opts);
   },
   continue: () => {
     if (ui.online) leaveRoom();
@@ -984,7 +1104,7 @@ const ACTIONS = {
       if (!room || room.status !== 'lobby' || room.host !== Net.myId || room.seats.length < 2) return;
       const keep = S;
       quiet = true;
-      try { newGame(room.seats.map(s => s.name)); room.S = S; } finally { quiet = false; S = keep; }
+      try { newGame(room.seats.map(s => s.name), seatColors(room.seats).map(c => COLORS[c]), room.opts); room.S = S; } finally { quiet = false; S = keep; }
       room.status = 'playing';
       return room;
     }).then(res => res.room && adoptRoom(res.room));

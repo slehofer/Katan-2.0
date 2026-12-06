@@ -1,10 +1,19 @@
 # Katan-2.0 — Hexhold
 
-An island-settling board game for **2–4 players**, either together on one PC or **online, each on their own device**. Roll for resources, build roads, villages and towns, trade, and be the first to **10 victory points**.
+An island-settling board game for **2–6 players**, either together on one PC or **online, each on their own device**. Roll for resources, build roads, villages and towns, trade, and be the first to **10 victory points**.
 
 The island is a real 3D model on a wooden table: raised tiles with forests, hills, pastures, fields, mountains and a desert, a framed sea with harbour docks, and 3D dice that roll in a tray. Drag the pieces from your supply onto the map. You can turn the map by dragging it and zoom with the mouse wheel.
 
 **Play in your browser:** https://slehofer.github.io/Katan-2.0/
+
+## Options
+
+When starting a game (in the menu, or in the room lobby for the host of an online game) you choose:
+
+- **Players and colours:** 2 to 6 players. Click a player's colour dot to pick another colour. **5–6 players** play on the big island: 30 tiles (two Deserts), 11 harbours, 34 development cards and 24 of each resource in the bank.
+- **Map:** *Random*, or *Fair*: tiles of the same kind never touch, no corner gets more than 12 dots, and every resource gets a fair share of the good numbers. On both, the red 6 and 8 never touch, and neither do equal numbers.
+- **Weather:** *Off*, *Looks only* or *Affects play*. The season changes every 3 rounds (spring, summer, autumn, winter), and every round brings new weather: clear, rain, fog, storm or snow, with rain sounds, wind and thunder. With *Affects play*: spring gives +1 Wool per building on Pastures, autumn +1 Grain per building on Fields, winter freezes the Fields (no Grain), fog stops the Bandit from stealing, and a storm closes the harbours (all bank trades 4:1). The season and weather show at the top left; click them for details.
+- **Island:** Green isle, Tropical (palms, turquoise sea, no snow), Northern (pine forests, grey shores) or Volcanic (black sand, a smoking volcano).
 
 ## Online play
 
@@ -53,9 +62,9 @@ The game saves itself in the browser, so you can close it and pick up again with
 
 - `index.html`: page layout
 - `style.css`: styling
-- `rules.js`: the board layout, the rules and the game state
-- `board3d.js`: the 3D table, island, pieces and dice (three.js), and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start
+- `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state
+- `board3d.js`: the 3D table, island, pieces and dice (three.js), and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start; island themes, seasonal colours and snow, rain, snowfall, fog and storms with lightning
 - `ui.js`: screen layout (player strip, bottom dock, side drawer, cost card, tile card), dialogs, drag and drop, input and online rooms
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
-- `music.js`: the background music and the soft sound effects, played live by the browser (no sound files); 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes
+- `music.js`: the background music and the soft sound effects, played live by the browser (no sound files), plus rain, wind and thunder for the weather; 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes

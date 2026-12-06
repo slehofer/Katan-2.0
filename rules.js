@@ -20,6 +20,46 @@ const TERRAIN = {
 };
 const TERRAIN_BAG = { forest: 4, pasture: 4, fields: 4, hills: 3, mountains: 3, desert: 1 }; // 19 tiles
 const NUMBER_BAG = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+// the big island for 5–6 players: 30 tiles, more numbers, harbours, cards and a bigger bank
+const BIG = {
+  terrain: { forest: 6, pasture: 6, fields: 6, hills: 5, mountains: 5, desert: 2 },
+  numbers: [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12],
+  harbors: ['any', 'any', 'any', 'any', 'any', 'timber', 'brick', 'wool', 'wool', 'grain', 'ore'],
+  bank: 24,
+  extraDev: { knight: 6, roads: 1, harvest: 1, monopoly: 1 },
+};
+const MAX_PLAYERS = 6;
+
+// ---------------------------------------------------------------- seasons and weather
+// A season lasts a few rounds. Each round brings new weather. With "Affects play" switched on
+// some of them change the rules a little; otherwise they only change how the island looks.
+const ROUNDS_PER_SEASON = 3;
+const SEASONS = [
+  { key: 'spring', name: 'Spring', icon: '🌱', effect: 'Lambing: each Pasture gives 1 extra Wool to every Village or Town on it.' },
+  { key: 'summer', name: 'Summer', icon: '☀️', effect: 'Fair weather: no change.' },
+  { key: 'autumn', name: 'Autumn', icon: '🍂', effect: 'Harvest: each Fields tile gives 1 extra Grain to every Village or Town on it.' },
+  { key: 'winter', name: 'Winter', icon: '❄️', effect: 'Frozen fields: Fields produce nothing.' },
+];
+const WEATHER = {
+  clear: { name: 'Clear skies', icon: '🌤️', effect: '' },
+  rain:  { name: 'Rain', icon: '🌧', effect: '' },
+  fog:   { name: 'Fog', icon: '🌫️', effect: 'The Bandit gets lost in the fog: moving it steals nothing.' },
+  storm: { name: 'Storm', icon: '⛈️', effect: 'Harbours are closed: every bank trade is 4:1.' },
+  snow:  { name: 'Snow', icon: '🌨️', effect: '' },
+};
+const WEATHER_ODDS = {       // per season: how likely each kind of weather is
+  spring: { clear: 4, rain: 4, fog: 2, storm: 1 },
+  summer: { clear: 7, rain: 1, storm: 2 },
+  autumn: { clear: 3, rain: 3, fog: 3, storm: 2 },
+  winter: { clear: 3, snow: 5, fog: 2, storm: 1 },
+};
+const THEMES = {
+  classic:  { name: 'Green isle' },
+  tropical: { name: 'Tropical' },
+  northern: { name: 'Northern' },
+  volcanic: { name: 'Volcanic' },
+};
+const DEFAULT_OPTS = { fair: false, weather: 'look', theme: 'classic' };   // weather: off | look | play
 const COSTS = {
   road:    { timber: 1, brick: 1 },
   village: { timber: 1, brick: 1, wool: 1, grain: 1 },
@@ -40,7 +80,9 @@ const DEV = {
   monopoly: { name: 'Monopoly',        count: 2,  text: 'Name a resource. Every other player gives you all they have of it.' },
 };
 const BANK_START = 19, WIN_VP = 10, ROAD_MIN = 5, ARMY_MIN = 3, HAND_LIMIT = 7;
-const COLORS = ['#d8443a', '#3b78d8', '#ece3cf', '#3c9a4c'];
+// player colours: the first six are the defaults for seats 1–6, the rest can be picked instead
+const COLORS = ['#d8443a', '#3b78d8', '#ece3cf', '#3c9a4c', '#e8892b', '#8a5bd0', '#8b5a3c', '#e070a8'];
+const COLOR_NAMES = ['Red', 'Blue', 'White', 'Green', 'Orange', 'Purple', 'Brown', 'Pink'];
 const SAVE_KEY = 'hexhold-save-v3';
 const SQ3 = Math.sqrt(3);
 const AXIAL = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
@@ -60,17 +102,22 @@ let onChange = () => {};  // set by the UI
 let quiet = false;          // true while a move is computed for the network: no saving, no redrawing
 let localSave = true;       // false in an online game: the room is the save
 
-// ================================================================ fixed board geometry
-// 19 land tiles (axial radius 2) and a ring of 18 sea tiles. Tiles are pointy-topped, radius 1.
+// ================================================================ board geometry
+// The normal island: 19 land tiles in rows of 3-4-5-4-3. The big island (5–6 players): 30 tiles
+// in rows of 3-4-5-6-5-4-3. Tiles are pointy-topped, radius 1.
 // Corners ("spots") hold villages and towns; sides ("edges") hold roads.
-const GEO = (() => {
-  const hexes = [], sea = [];
-  for (let r = -3; r <= 3; r++) for (let q = -3; q <= 3; q++) {
-    const d = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
-    const h = { q, r, x: SQ3 * (q + r / 2), z: 1.5 * r };
-    if (d <= 2) hexes.push(h); else if (d === 3) sea.push(h);
-  }
-  hexes.forEach((h, i) => { h.id = i; h.verts = []; h.edges = []; h.nbrs = []; });
+// GEO is rebuilt when a game on the other island is loaded (see useBoard).
+function makeGeo(big) {
+  const hexes = [];
+  const widths = big ? [3, 4, 5, 6, 5, 4, 3] : [3, 4, 5, 4, 3], mid = (widths.length - 1) / 2;
+  widths.forEach((w, row) => {
+    const r = row - mid;
+    // the first q of the row, chosen so every row is centred on the same line
+    const q0 = Math.round(-(w - 1) / 2 - r / 2 + (big ? -0.5 : 0));
+    for (let k = 0; k < w; k++) hexes.push({ q: q0 + k, r });
+  });
+  const shift = big ? SQ3 / 2 : 0;
+  hexes.forEach((h, i) => { h.id = i; h.x = SQ3 * (h.q + h.r / 2) + shift; h.z = 1.5 * h.r; h.verts = []; h.edges = []; h.nbrs = []; });
   const verts = [], edges = [], vmap = new Map(), emap = new Map();
   const vid = (x, z) => {
     const k = Math.round(x * 1000) + ',' + Math.round(z * 1000);
@@ -98,36 +145,78 @@ const GEO = (() => {
   const hidx = new Map(hexes.map(h => [h.q + ',' + h.r, h.id]));
   for (const h of hexes) h.nbrs = AXIAL.map(([dq, dr]) => hidx.get((h.q + dq) + ',' + (h.r + dr))).filter(x => x !== undefined);
   const coast = edges.filter(e => e.hexes.length === 1).sort((a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x));
-  return { hexes, sea, verts, edges, coast };
-})();
+  return { big: !!big, hexes, verts, edges, coast };
+}
+let GEO = makeGeo(false);
+function useBoard(big) { if (GEO.big !== !!big) GEO = makeGeo(big); }
 const otherEnd = (e, v) => (GEO.edges[e].a === v ? GEO.edges[e].b : GEO.edges[e].a);
 
 // ================================================================ map generation
-function genMap() {
-  for (;;) {
-    const bag = [];
-    for (const [t, n] of Object.entries(TERRAIN_BAG)) for (let i = 0; i < n; i++) bag.push(t);
-    shuffle(bag);
-    for (let attempt = 0; attempt < 3000; attempt++) {
-      const nums = shuffle(NUMBER_BAG.slice());
-      let k = 0;
-      const tiles = GEO.hexes.map(h => ({ terrain: bag[h.id], num: bag[h.id] === 'desert' ? 0 : nums[k++] }));
-      const strictSame = attempt < 1500;
-      const bad = GEO.hexes.some(h => h.nbrs.some(n => {
-        const a = tiles[h.id].num, b = tiles[n].num;
-        return ((a === 6 || a === 8) && (b === 6 || b === 8)) || (strictSame && a && a === b);
-      }));
-      if (!bad) return tiles;
+// Always: a red 6 or 8 never touches another, and equal numbers don't touch.
+// A fair map also spreads things out: no two tiles of one kind side by side, no corner richer than
+// 12 dots, and every resource gets a share of the dots that matches how many tiles it has.
+function genMap(fair) {
+  const H = GEO.hexes, pairs = [];
+  H.forEach(h => h.nbrs.forEach(n => { if (n > h.id) pairs.push([h.id, n]); }));
+  const corners = GEO.verts.filter(v => v.hexes.length === 3).map(v => v.hexes);
+  const bag = [];
+  for (const [t, n] of Object.entries(GEO.big ? BIG.terrain : TERRAIN_BAG)) for (let i = 0; i < n; i++) bag.push(t);
+  const numbers = GEO.big ? BIG.numbers : NUMBER_BAG;
+  const red = n => n === 6 || n === 8;
+  const avgPips = numbers.reduce((s, n) => s + pips(n), 0) / numbers.length;
+
+  // swap two places at random and keep the swap unless it makes things worse
+  function settle(arr, cost, steps) {
+    let c = cost(arr);
+    for (let s = 0; s < steps && c > 0; s++) {
+      const i = rand(arr.length), j = rand(arr.length);
+      if (i === j || arr[i] === arr[j]) continue;
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+      const c2 = cost(arr);
+      if (c2 <= c) c = c2; else [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return c;
+  }
+  const terrainCost = t => pairs.reduce((s, [a, b]) => s + (t[a] === t[b] ? 1 : 0), 0);
+  for (let tries = 0; ; tries++) {
+    const terrain = shuffle(bag.slice());
+    if (fair) settle(terrain, terrainCost, 4000);
+    const land = H.filter(h => terrain[h.id] !== 'desert').map(h => h.id);
+    const nums = shuffle(numbers.slice());
+    const numAt = arr => { const m = new Array(H.length).fill(0); land.forEach((id, k) => { m[id] = arr[k]; }); return m; };
+    const numberCost = arr => {
+      const m = numAt(arr);
+      let c = 0;
+      for (const [a, b] of pairs) {
+        if (red(m[a]) && red(m[b])) c += 10;
+        else if (m[a] && m[a] === m[b]) c += 4;
+      }
+      if (fair) {
+        for (const hx of corners) { const p = hx.reduce((s, id) => s + pips(m[id]), 0); if (p > 12) c += (p - 12) * 2; }
+        const per = {};
+        land.forEach(id => { const r = terrain[id]; per[r] = per[r] || [0, 0]; per[r][0] += pips(m[id]); per[r][1]++; });
+        for (const [p, n] of Object.values(per)) { const off = Math.abs(p - n * avgPips) - n * 0.55; if (off > 0) c += off * 2; }
+      }
+      return c;
+    };
+    const c = settle(nums, numberCost, 12000);
+    if (c === 0 || tries > 30) {
+      const m = numAt(nums);
+      return H.map(h => ({ terrain: terrain[h.id], num: m[h.id] }));
     }
   }
 }
 function genHarbors() {
-  const types = shuffle(['any', 'any', 'any', 'any', ...RES]);
-  const gaps = shuffle([3, 3, 4, 3, 3, 4, 3, 3, 4]);   // 30 coast edges, never two harbours on one corner
-  let at = rand(GEO.coast.length);
-  return types.map((type, i) => { const e = GEO.coast[at % GEO.coast.length].id; at += gaps[i]; return { edge: e, type }; });
+  const types = shuffle((GEO.big ? BIG.harbors : ['any', 'any', 'any', 'any', ...RES]).slice());
+  // spread evenly round the coast, never two harbours on one corner
+  const L = GEO.coast.length, n = types.length, base = Math.floor(L / n);
+  const gaps = shuffle(types.map((_, i) => base + (i < L - base * n ? 1 : 0)));
+  let at = rand(L);
+  return types.map((type, i) => { const e = GEO.coast[at % L].id; at += gaps[i]; return { edge: e, type }; });
 }
+// Get the board ready for the game in S: the right island, and its harbours on the corners.
 function applyHarbors() {
+  if (S) useBoard(S.big);
   GEO.verts.forEach(v => { v.harbor = null; });
   if (!S) return;
   for (const h of S.harbors) { const e = GEO.edges[h.edge]; GEO.verts[e.a].harbor = h.type; GEO.verts[e.b].harbor = h.type; }
@@ -164,7 +253,36 @@ function roadOK(e, i) {
 }
 const villageOK = (v, i) => spotFree(v) && GEO.verts[v].edges.some(e => roadOwner(e) === i);
 
+// ---------------------------------------------------------------- seasons and weather
+const opts = () => ({ ...DEFAULT_OPTS, ...((S && S.opts) || {}) });
+const weatherOn = () => !!S && opts().weather !== 'off';
+const weatherRules = () => !!S && opts().weather === 'play';
+function seasonOf(round) { return SEASONS[Math.floor(Math.max(0, round - 1) / ROUNDS_PER_SEASON) % SEASONS.length]; }
+const season = () => (S && S.phase !== 'setup' ? seasonOf(S.round) : SEASONS[0]);
+const weather = () => (weatherOn() && S.weather) || 'clear';
+const ruleNow = (kind, key) => weatherRules() && (kind === 'season' ? season().key === key : weather() === key);
+function rollWeather() {
+  if (!weatherOn()) { S.weather = 'clear'; return; }
+  const odds = WEATHER_ODDS[season().key];
+  let x = Math.random() * Object.values(odds).reduce((a, b) => a + b, 0);
+  let w = 'clear';
+  for (const [k, n] of Object.entries(odds)) { if ((x -= n) < 0) { w = k; break; } }
+  if (w === 'snow' && opts().theme === 'tropical') w = 'rain';      // no snow in the tropics
+  S.weather = w;
+}
+// a new round: maybe a new season, and new weather. Both are announced in the log.
+function newRound() {
+  if (!weatherOn()) return;
+  const was = S.round > 1 ? seasonOf(S.round - 1) : null, now = season();
+  if (was !== now) log(`${now.icon} ${now.name} comes to the island.${weatherRules() && now.key !== 'summer' ? ' ' + now.effect : ''}`);
+  const before = S.weather;
+  rollWeather();
+  const w = WEATHER[S.weather];
+  if (S.weather !== before || was !== now) log(`${w.icon} ${w.name}.${weatherRules() && w.effect ? ' ' + w.effect : ''}`);
+}
+
 function rateFor(i, r) {
+  if (ruleNow('weather', 'storm')) return 4;
   let rate = 4;
   for (const [v, b] of Object.entries(S.buildings)) {
     if (b.owner !== i) continue;
@@ -217,21 +335,27 @@ function pieceState(kind) {
 const sameTarget = (a, b) => !!a && !!b && a.type === b.type && a.id === b.id;
 
 // ================================================================ new game
-function newGame(names) {
-  const tiles = genMap();
+// names: one per player. colors: their colours (default: seat order). o: options (see DEFAULT_OPTS).
+// More than 4 players play on the big island.
+function newGame(names, colors, o) {
+  const big = names.length > 4;
+  useBoard(big);
+  o = { ...DEFAULT_OPTS, ...(o || {}) };
+  const tiles = genMap(o.fair);
   const desert = tiles.findIndex(t => t.terrain === 'desert');
   const deck = [];
-  for (const [t, d] of Object.entries(DEV)) for (let k = 0; k < d.count; k++) deck.push(t);
+  for (const [t, d] of Object.entries(DEV)) for (let k = 0; k < d.count + (big ? BIG.extraDev[t] || 0 : 0); k++) deck.push(t);
+  const bank = big ? BIG.bank : BANK_START;
   S = {
-    v: 3, seed: rand(1e9),
+    v: 3, seed: rand(1e9), big, opts: o, weather: 'clear',
     players: names.map((name, i) => ({
-      name, color: COLORS[i], res: emptyRes(),
+      name, color: (colors && colors[i]) || COLORS[i], res: emptyRes(),
       supply: { road: PIECES.road.supply, village: PIECES.village.supply, town: PIECES.town.supply },
       dev: [], knights: 0,
     })),
     tiles, harbors: genHarbors(), bandit: desert,
     buildings: {}, roads: {},
-    bank: { timber: BANK_START, brick: BANK_START, wool: BANK_START, grain: BANK_START, ore: BANK_START },
+    bank: { timber: bank, brick: bank, wool: bank, grain: bank, ore: bank },
     deck: shuffle(deck),
     phase: 'setup', setupStep: 0, setupPiece: 'village', setupVertex: null,
     current: 0, turn: 0, round: 0, rolled: false, dice: [3, 4], devPlayed: false,
@@ -240,6 +364,7 @@ function newGame(names) {
     log: [], winner: null, lastRoll: null,
   };
   applyHarbors();
+  if (big) log('Five or six players: the big island, with more tiles, harbours and cards.');
   log('A new island rises from the sea. In turn, each player places a Village on a corner and a Road beside it — then a second pair in reverse order.');
   changed();
 }
@@ -294,6 +419,7 @@ function setupPlace(kind, t) {
       S.phase = 'play'; S.current = 0; S.turn = 1; S.round = 1;
       S.awaitingHandoff = true; S.rolled = false;
       log('Setup is done. Let the game begin!');
+      newRound();
     } else S.current = order[S.setupStep];
   }
   updateLongest();
@@ -330,13 +456,16 @@ function doRoll(d) {
 
 function produce(sum) {
   const demand = {}; // res -> { player: n }
-  let blocked = null;
+  let blocked = null, frozen = false;
+  // the season: frozen fields in winter, an extra card per building at harvest and lambing time
+  const extra = ruleNow('season', 'autumn') ? 'grain' : ruleNow('season', 'spring') ? 'wool' : null;
   GEO.hexes.forEach(h => {
     const t = S.tiles[h.id], r = TERRAIN[t.terrain].res;
     if (t.num !== sum || !r) return;
     const owed = {};
-    for (const v of h.verts) { const b = buildingAt(v); if (b) owed[b.owner] = (owed[b.owner] || 0) + (b.kind === 'town' ? 2 : 1); }
+    for (const v of h.verts) { const b = buildingAt(v); if (b) owed[b.owner] = (owed[b.owner] || 0) + (b.kind === 'town' ? 2 : 1) + (r === extra ? 1 : 0); }
     if (h.id === S.bandit) { if (Object.keys(owed).length) blocked = h.id; return; }
+    if (r === 'grain' && ruleNow('season', 'winter')) { if (Object.keys(owed).length) frozen = true; return; }
     demand[r] = demand[r] || {};
     for (const [j, n] of Object.entries(owed)) demand[r][j] = (demand[r][j] || 0) + n;
   });
@@ -357,6 +486,7 @@ function produce(sum) {
   const parts = Object.entries(gains).map(([j, g]) => `${S.players[j].name} +${fmtRes(g)}`);
   log(`${cur().name} rolled ${sum}. ${parts.length ? parts.join(' · ') : 'Nobody produces.'}`);
   if (blocked !== null) log(`The Bandit blocks the ${TERRAIN[S.tiles[blocked].terrain].name} (${sum}).`);
+  if (frozen) log(`❄️ The Fields (${sum}) are frozen: no Grain in winter.`);
   notes.forEach(log);
 }
 
@@ -383,7 +513,8 @@ function moveBandit(h) {
   const t = S.tiles[h];
   log(`${cur().name} moved the Bandit to the ${TERRAIN[t.terrain].name}${t.num ? ` (${t.num})` : ''}.`);
   const victims = banditVictims(h);
-  if (victims.length === 0) S.pending = null;
+  if (victims.length && ruleNow('weather', 'fog')) { S.pending = null; log('🌫️ The Bandit is lost in the fog and steals nothing.'); }
+  else if (victims.length === 0) S.pending = null;
   else if (victims.length === 1) { S.pending = null; steal(victims[0], true); }
   else S.pending = { type: 'steal', victims };
   changed();
@@ -404,7 +535,7 @@ function endTurn() {
   if (!S.rolled || S.pending || S.phase !== 'play') return;
   S.current = (S.current + 1) % S.players.length;
   S.turn++;
-  if (S.current === 0) S.round++;
+  if (S.current === 0) { S.round++; newRound(); }
   S.rolled = false; S.devPlayed = false; S.awaitingHandoff = true; S.lastRoll = null;
   S.offer = null;
   changed();

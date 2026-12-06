@@ -348,8 +348,11 @@ body.drawerOpen #viewBtns { right: 362px; }
   .menuCols { grid-template-columns: 1fr; }
   .seats { grid-template-columns: 1fr; }
   .brand { display: flex !important; }
-  .brand > :not(.net) { display: none; }
-  .net { margin-left: 0; }
+  .brand > :not(.net):not(.wx) { display: none; }
+  .net, .wx { margin-left: 0; }
+  .wx .lbl { display: none; }
+  .wx { padding: 2px 6px; font-size: 12px; letter-spacing: -1px; }
+  .brand { gap: 6px; align-items: center; }
   .costStrip .st { position: absolute; top: 2px; right: 5px; }
   .costStrip .ok { font-size: 12px; }
   .rcard { width: 44px; height: 56px; }
@@ -390,3 +393,23 @@ body.drawerOpen #viewBtns { right: 362px; }
 .caught { animation: caught .45s ease-out; }
 @keyframes caught { 0% { transform: scale(1); } 40% { transform: scale(1.12); filter: brightness(1.35); } 100% { transform: scale(1); } }
 .confetti { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 55; pointer-events: none; }
+
+/* ---------- Phase 4: options, colours, seasons and weather ---------- */
+.opts { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; }
+.optRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.optLbl { font-size: 13px; color: var(--muted); min-width: 84px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.seg button[disabled]:not(.primary) { opacity: .45; }
+.seg button.primary[disabled] { opacity: 1; cursor: default; }
+button.dot.pick { width: 18px; height: 18px; padding: 0; border: 2px solid rgba(255,255,255,.35); cursor: pointer; min-width: 0; }
+button.dot.pick:hover { border-color: #fff; transform: scale(1.12); }
+.wx { font-family: -apple-system, "Segoe UI", sans-serif; font-size: 13px; margin-left: 10px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.3); color: #f4e6cc; cursor: pointer; }
+.wx .lbl { color: var(--muted); }
+.wx.live { box-shadow: 0 0 0 1px rgba(240,184,102,.6); }
+.seats .seat.empty { justify-content: center; }
+button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
+/* five or six players: slimmer chips so they all fit */
+.chips.many { gap: 5px; }
+.chips.many .chip { padding-left: 8px; padding-right: 8px; gap: 5px; }
+.chips.many .chip .mini { display: none; }
+.chips.many .chip:not(.active) .nm { max-width: 70px; }
