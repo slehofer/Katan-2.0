@@ -1,5 +1,5 @@
 'use strict';
-// Hexhold — background music, played live by the browser: no sound files.
+// Hexhold — background music and sound effects, played live by the browser: no sound files.
 // Two pieces in an adventurous medieval style take turns, round and round: a flute melody over a
 // lute, a soft drone and a frame drum, with a touch of hall reverb.
 // Browsers only allow sound once the player has clicked or pressed a key on the page, so the
@@ -7,7 +7,7 @@
 
 const Music = (() => {
   const KEY = 'hexhold-music';
-  const pref = { on: true, vol: 0.4 };
+  const pref = { on: true, vol: 0.4, fx: 0.5 };   // on: all sound; vol: music; fx: sound effects
   try { Object.assign(pref, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(pref)); } catch (e) {} };
 
@@ -89,7 +89,7 @@ const Music = (() => {
   }
 
   // ---------------------------------------------------------------- the instruments
-  let ctx = null, master = null, verb = null, noise = null;
+  let ctx = null, master = null, verb = null, noise = null, fx = null, fxVerb = null;
 
   function setup() {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -111,6 +111,15 @@ const Music = (() => {
     verb = ctx.createGain();
     verb.gain.value = .32;
     verb.connect(conv); conv.connect(master);
+    // sound effects have their own volume, and a smaller hall
+    fx = ctx.createGain();
+    fx.gain.value = pref.fx;
+    fx.connect(comp);
+    const conv2 = ctx.createConvolver();
+    conv2.buffer = ir;
+    fxVerb = ctx.createGain();
+    fxVerb.gain.value = .18;
+    fxVerb.connect(conv2); conv2.connect(fx);
     noise = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate);
     const nd = noise.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
@@ -189,6 +198,77 @@ const Music = (() => {
     lp.connect(g); out(g, .6);
   }
 
+  // ---------------------------------------------------------------- sound effects
+  // Short and soft on purpose: wood on wood, a rattle, a page, a coin, a small bell.
+  function fxOut(node, wet) { node.connect(fx); if (wet) { const s = ctx.createGain(); s.gain.value = wet; node.connect(s); s.connect(fxVerb); } }
+  function env(t, peak, decay, attack = .003) {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(.0001, t + attack + decay);
+    return g;
+  }
+  function noiseThrough(t, type, f, q, g, len) {
+    const n = ctx.createBufferSource(), flt = ctx.createBiquadFilter();
+    n.buffer = noise; flt.type = type; flt.frequency.value = f; flt.Q.value = q;
+    n.connect(flt); flt.connect(g); n.start(t); n.stop(t + len);
+    return flt;
+  }
+  function knock(t, f, v, bright) {                 // a wooden piece set down on the table
+    const body = osc('sine', f, t, t + .2), g = env(t, v, .11);
+    body.frequency.exponentialRampToValueAtTime(f * .9, t + .1);
+    body.connect(g); fxOut(g, .4);
+    const ng = env(t, v * .5, .035, .001);
+    noiseThrough(t, 'bandpass', bright, 1.2, ng, .06); fxOut(ng, .3);
+  }
+  function bell(t, f, v, ring = .9) {
+    const a = osc('sine', f, t, t + ring + .1), g = env(t, v, ring);
+    const b = osc('sine', f * 2.76, t, t + .4), gb = env(t, v * .22, .3);
+    a.connect(g); b.connect(gb); fxOut(g, .8); fxOut(gb, .8);
+  }
+  function swish(t, f0, f1, len, v) {               // paper sliding: noise swept through a filter
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(v, t + len * .4);
+    g.gain.linearRampToValueAtTime(0, t + len);
+    const flt = noiseThrough(t, 'bandpass', f0, 1.5, g, len + .02);
+    flt.frequency.exponentialRampToValueAtTime(f1, t + len);
+    fxOut(g, .3);
+  }
+  function coin(t, v) { [2100, 2950, 4150].forEach((f, k) => { const o = osc('sine', f, t, t + .3), g = env(t, v / (k + 1), .22); o.connect(g); fxOut(g, .6); }); }
+
+  const FX = {
+    pick: t => { const o = osc('sine', 1150, t, t + .06), g = env(t, .05, .035); o.connect(g); fxOut(g, 0); },
+    road: t => knock(t, 640, .16, 2900),
+    village: t => { knock(t, 420, .19, 1900); knock(t + .045, 470, .1, 2300); },
+    town: t => { knock(t, 370, .19, 1700); knock(t + .05, 420, .12, 2100); bell(t + .09, 880, .045); bell(t + .09, 1320, .03); },
+    dice: t => { for (let k = 0; k < 8; k++) knock(t + k * .055 + Math.random() * .035, 950 + Math.random() * 700, .09 * (1 - k / 10), 3600); },
+    card: t => swish(t, 700, 3200, .16, .14),
+    steal: t => swish(t, 3000, 600, .2, .13),
+    trade: t => { coin(t, .05); coin(t + .1, .04); },
+    bandit: t => {
+      const o = osc('sine', 95, t, t + .45), g = env(t, .22, .38, .006);
+      o.frequency.exponentialRampToValueAtTime(42, t + .3);
+      o.connect(g); fxOut(g, .4);
+      const ng = env(t, .12, .2, .004);
+      noiseThrough(t, 'lowpass', 380, .7, ng, .25); fxOut(ng, .3);
+    },
+    turn: t => { bell(t, 659.3, .05); bell(t + .15, 987.8, .045); },
+    award: t => [784, 988, 1175].forEach((f, k) => bell(t + k * .11, f, .045)),
+    win: t => [587.3, 740, 880, 1174.7].forEach((f, k) => {
+      const end = k === 3 ? 1.6 : .5, o = osc('triangle', f, t + k * .13, t + k * .13 + end + .1), g = env(t + k * .13, .09, end, .01);
+      o.connect(g); fxOut(g, .9);
+    }),
+  };
+  const lastFx = {};
+  function sfx(name) {
+    if (!pref.on || !pref.fx || !ctx || ctx.state !== 'running' || !FX[name]) return;
+    const t = ctx.currentTime;
+    if (lastFx[name] && t - lastFx[name] < .08) return;   // the same sound twice at once is just louder
+    lastFx[name] = t;
+    FX[name](t + .01);
+  }
+
   // ---------------------------------------------------------------- playing
   let piece = Math.floor(Math.random() * PIECES.length), cur = null;
   function startPiece(at) {
@@ -245,5 +325,12 @@ const Music = (() => {
       if (master) master.gain.setTargetAtTime(pref.vol, ctx.currentTime, .05);
       if (pref.vol > 0 && !pref.on) { pref.on = true; save(); play(); }
     },
+    get fxVolume() { return pref.fx; },
+    setFxVolume(v) {
+      pref.fx = Math.max(0, Math.min(1, +v || 0)); save();
+      if (fx) fx.gain.setTargetAtTime(pref.fx, ctx.currentTime, .05);
+      if (pref.fx > 0 && !pref.on) { pref.on = true; save(); play(); }
+    },
+    sfx,
   };
 })();

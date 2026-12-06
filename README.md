@@ -58,4 +58,4 @@ The game saves itself in the browser, so you can close it and pick up again with
 - `ui.js`: screen layout (player strip, bottom dock, side drawer, cost card, tile card), dialogs, drag and drop, input and online rooms
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
-- `music.js`: the background music, played live by the browser (no sound files); 🔊 in the top bar mutes it, the menu has a volume slider
+- `music.js`: the background music and the soft sound effects, played live by the browser (no sound files); 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes

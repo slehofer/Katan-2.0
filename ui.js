@@ -93,7 +93,7 @@ function renderTop() {
     <div class="chips">${chips}</div>
     <div class="topBtns">
       ${S ? `<button class="iconBtn ${ui.drawer === 'log' ? 'primary' : ''}" data-act="drawer" data-tab="log" title="Game log">📖 <span class="lbl">Log</span></button>` : ''}
-      <button class="iconBtn musicBtn ${Music.on ? "" : "off"}" data-act="music" title="${Music.on ? "Music on: click to mute" : "Music off: click to play"}">${Music.on ? "🔊" : "🔇"}</button>
+      <button class="iconBtn musicBtn ${Music.on ? "" : "off"}" data-act="music" title="${Music.on ? "Sound on: click to mute" : "Sound off: click to turn on"}">${Music.on ? "🔊" : "🔇"}</button>
       <button class="iconBtn" data-act="rules" title="Rules">? <span class="lbl">Rules</span></button>
       <button class="iconBtn" data-act="menu" title="Menu">☰ <span class="lbl">Menu</span></button>
     </div>`;
@@ -417,8 +417,9 @@ function menuHtml() {
         </div></div>
       <div class="box"><h4>🌐 Online, each on their own device</h4>${online}</div>
     </div>
-    <div class="musicRow"><button class="small" data-act="music">${Music.on ? "🔊 Music on" : "🔇 Music off"}</button>
-      <input type="range" data-volume min="0" max="1" step="0.05" value="${Music.on ? Music.volume : 0}" aria-label="Music volume"></div>
+    <div class="musicRow"><button class="small" data-act="music">${Music.on ? "🔊 Sound on" : "🔇 Sound off"}</button>
+      <label>🎵 Music <input type="range" data-volume min="0" max="1" step="0.05" value="${Music.on ? Music.volume : 0}" aria-label="Music volume"></label>
+      <label>🔔 Effects <input type="range" data-fx min="0" max="1" step="0.05" value="${Music.on ? Music.fxVolume : 0}" aria-label="Sound effects volume"></label></div>
     <div class="footer">
       ${(S || ui.online) && m === 'menu' ? '<button data-act="closeModal">Cancel</button>' : ''}
       <button data-act="rules">Rules</button>
@@ -601,8 +602,10 @@ function render() {
   layout();
   renderBoard();
   if (!S) return;
+  playSounds();
   // a new turn: say whose it is
   if (S.phase === 'play' && !S.awaitingHandoff && ui.seenTurn !== S.turn) {
+    if (ui.seenTurn !== null && (!isOnline() || myTurn())) Music.sfx('turn');
     ui.seenTurn = S.turn;
     if (isOnline()) toast(myTurn() ? '🎲 <b>Your turn!</b>' : `${whoHtml(cur())}'s turn · Round ${S.round}`);
     else toast(`${whoHtml(cur())}'s turn · Round ${S.round}`);
@@ -616,6 +619,34 @@ function render() {
 }
 onChange = render;
 
+// Sound effects follow what changed in the game, so moves made on other devices are heard too.
+// The first look at a game (loading, joining) is silent.
+function soundSnap() {
+  const b = Object.values(S.buildings);
+  return {
+    seed: S.seed, phase: S.phase, bandit: S.bandit, log0: S.log[0],
+    villages: b.filter(x => x.kind === 'village').length, towns: b.filter(x => x.kind === 'town').length,
+    roads: Object.keys(S.roads).length, deck: S.deck.length, dev: S.players.reduce((n, p) => n + p.dev.length, 0),
+  };
+}
+function playSounds() {
+  const now = soundSnap(), was = ui.sound;
+  ui.sound = now;
+  if (!was || was.seed !== now.seed) return;
+  if (now.towns > was.towns) Music.sfx('town');
+  else if (now.villages > was.villages) Music.sfx('village');
+  if (now.roads > was.roads) Music.sfx('road');
+  if (now.bandit !== was.bandit) Music.sfx('bandit');
+  if (now.deck < was.deck || now.dev < was.dev) Music.sfx('card');
+  if (now.log0 !== was.log0) {
+    const k = S.log.indexOf(was.log0), fresh = S.log.slice(0, k < 0 ? 3 : k).join('\n');
+    if (/ traded /.test(fresh)) Music.sfx('trade');
+    if (/ stole /.test(fresh)) Music.sfx('steal');
+    if (/ now has the /.test(fresh)) Music.sfx('award');
+  }
+  if (now.phase === 'over' && was.phase !== 'over') Music.sfx('win');
+}
+
 // ================================================================ dice
 function flashRoll(d) {
   const sum = d[0] + d[1];
@@ -628,6 +659,7 @@ function roll() {
   if (!S || S.phase !== 'play' || !myTurn() || S.awaitingHandoff || S.rolled || S.pending || ui.rolling || ui.modal) return;
   const d = [1 + rand(6), 1 + rand(6)];
   ui.seenRoll = S.turn + ':' + (d[0] + d[1]);     // this device already shows this roll
+  Music.sfx("dice");
   ui.rolling = true; render();
   let done = false;
   const finish = () => {
@@ -648,6 +680,7 @@ function remoteDice() {
   if (document.hidden) return;                     // nobody is watching: skip the show
   const d = S.dice.slice();
   ui.rolling = true;
+  Music.sfx("dice");
   let done = false;
   const finish = () => { if (done) return; done = true; ui.rolling = false; render(); flashRoll(d); };
   Board3D.roll(d, finish);
@@ -765,6 +798,7 @@ function joinRoom(code) {
 // ================================================================ drag & drop
 const ghost = $('ghost');
 function startDrag(kind, e) {
+  Music.sfx("pick");
   ui.drag = { kind, targets: validTargets(kind), hover: null, sx: e.clientX, sy: e.clientY, moved: false, sticky: false };
   ghost.src = Board3D.iconFor(kind, kind === 'bandit' ? undefined : cur().color);
   ghost.classList.remove('hidden');
@@ -957,6 +991,7 @@ document.addEventListener('click', e => {
   if (b && !b.disabled && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset);
 });
 document.addEventListener('change', e => {
+  if (e.target.dataset.fx !== undefined) { Music.sfx("village"); return; }     // let the player hear the new level
   const f = e.target.dataset.field;
   if (!f || !ui.modal) return;
   if (f === 'partner') { ui.modal.partner = +e.target.value; ui.modal.get = emptyRes(); }
@@ -968,6 +1003,7 @@ document.addEventListener('input', e => {
   if (t.dataset.name !== undefined) ui.names[+t.dataset.name] = t.value;
   if (t.dataset.oname !== undefined) ui.oname = t.value;
   if (t.dataset.volume !== undefined) { Music.setVolume(t.value); renderTop(); }
+  if (t.dataset.fx !== undefined) { Music.setFxVolume(t.value); renderTop(); }
   if (t.dataset.ocode !== undefined) {
     ui.ocode = Net.cleanCode(t.value);
     const b = document.querySelector('[data-act=joinRoom]');

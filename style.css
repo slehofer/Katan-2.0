@@ -374,5 +374,6 @@ body.drawerOpen #viewBtns { right: 362px; }
 
 /* ---------- music */
 .musicBtn.off { opacity: .6; }
-.musicRow { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-.musicRow input[type=range] { flex: 1; max-width: 220px; accent-color: var(--accent); }
+.musicRow { display: flex; align-items: center; gap: 8px 16px; margin-top: 12px; flex-wrap: wrap; }
+.musicRow label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.musicRow input[type=range] { width: 130px; accent-color: var(--accent); }
