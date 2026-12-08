@@ -1317,7 +1317,7 @@ const Board3D = (() => {
   }
   function stepDice(now) {
     if (!diceAnim) return;
-    const { sim } = diceAnim, t = now - diceAnim.t0;
+    const { sim } = diceAnim, t = Math.max(0, now - diceAnim.t0);   // a frame's time can be a little before the throw began
     const i = Math.min(sim.bodies[0].frames.length - 1, Math.floor(t / (DT * 1000)));
     sim.bodies.forEach((b, k) => { const [p, q] = b.frames[i]; dice[k].body.position.copy(p); dice[k].body.quaternion.copy(q); });
     while (diceAnim.hit < sim.hits.length && sim.hits[diceAnim.hit].t * 1000 <= t) {

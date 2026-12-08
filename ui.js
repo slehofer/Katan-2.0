@@ -13,9 +13,15 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const OPTS_KEY = 'hexhold-opts';
+function loadBots() {
+  try { const b = JSON.parse(localStorage.getItem('hexhold-bots')); if (Array.isArray(b) && b.length === 6) return b; } catch (e) { /* none saved */ }
+  return ['', '', '', '', '', ''];
+}
 function loadOpts() { try { return { ...DEFAULT_OPTS, ...JSON.parse(localStorage.getItem(OPTS_KEY)) }; } catch (e) { return { ...DEFAULT_OPTS }; } }
 const ui = {
   modal: null, names: ['', '', '', '', '', ''], colors: [0, 1, 2, 3, 4, 5], opts: loadOpts(),
+  bots: loadBots(),                   // per menu row: '' = a person, else a computer level (bot.js)
+  viewer: null, botTimer: 0, botBusy: false,   // on one PC: whose hand shows while computers play
   count: 3, rolling: false, selected: null, drag: null, discard: null,
   seenSteal: null, toastTimer: 0, drawer: null, winnerClosed: false, prevHand: null, seenGain: null,
   seenTurn: null, seenRoll: null,
@@ -28,9 +34,17 @@ const isWide = () => window.innerWidth > 860;
 
 // ---------------------------------------------------------------- who is looking at this screen
 const isOnline = () => !!(S && ui.online && ui.online.room && ui.online.room.status === 'playing');
-const meIdx = () => (isOnline() ? ui.online.seat : S ? S.current : 0);
+// On one PC "me" is whoever's turn it is, or, while a computer plays, the person who played last.
+const meIdx = () => (isOnline() ? ui.online.seat : S ? (S.players[S.current].bot ? viewerIdx() : S.current) : 0);
+function viewerIdx() {
+  if (ui.viewer !== null && S.players[ui.viewer] && !S.players[ui.viewer].bot) return ui.viewer;
+  const h = S.players.findIndex(p => !p.bot);
+  return h < 0 ? 0 : h;
+}
 const me = () => S.players[meIdx()];
-const myTurn = () => !isOnline() || S.current === ui.online.seat;
+const myTurn = () => (isOnline() ? S.current === ui.online.seat : !S.players[S.current].bot);
+// "Your" online or for a player called You (the tutorial), else "Name’s"
+const whose = p => (isOnline() || p.name === 'You' ? 'Your' : esc(p.name) + '’s');
 const whoHtml = p => `<b style="color:${p.color}">${esc(p.name)}</b>`;
 
 function canAct() { return S && S.phase === 'play' && myTurn() && S.rolled && !S.pending && !ui.rolling && !S.awaitingHandoff; }
@@ -81,7 +95,7 @@ function renderTop() {
       const you = isOnline() && i === ui.online.seat;
       const tip = `${p.name}${you ? ' (you)' : ''}: ${vp} of ${WIN_VP} points shown · ${resTotal(p)} resource cards · ${p.dev.length} development cards · ${p.knights} knights played · longest road ${S.roadLens[i]}`;
       return `<div class="chip ${active ? 'active' : ''} ${you ? 'you' : ''}" style="--pc:${p.color}" title="${esc(tip)}">
-        <span class="dot"></span><span class="nm">${esc(p.name)}${you ? ' <small>you</small>' : ''}</span>
+        <span class="dot"></span><span class="nm">${esc(p.name)}${you ? ' <small>you</small>' : ''}${p.bot ? ' <span title="Computer player">🤖</span>' : ''}</span>
         <span class="vp">${vp}</span>
         <span class="mini">🂠 ${resTotal(p)} · 📜 ${p.dev.length}</span>
         ${S.longest === i ? '<span class="badge" title="Longest Road: +2 points">🛤</span>' : ''}
@@ -139,6 +153,7 @@ function waitingText() {
   if (pend && pend.type === 'bandit') return `${who} is moving the Bandit…`;
   if (pend && pend.type === 'steal') return `${who} is choosing who to rob…`;
   if (pend && pend.type === 'roads') return `${who} is building free roads…`;
+  if (S.between) return `🔨 ${who} may build between turns…`;
   if (!S.rolled) return `${who} is about to roll…`;
   return `${who} is building and trading…`;
 }
@@ -167,6 +182,8 @@ function ctxHtml() {
   if (!S.rolled) return wide
     ? `<button class="bigBtn endBtn" disabled title="Roll the dice first">End turn ➜</button><div class="ctxText tip"><small>← Roll the dice first (left).</small></div>`
     : `<button class="bigBtn primary pulse" data-act="roll">🎲 Roll dice</button>`;
+  if (S.between) return `<button class="bigBtn primary endBtn" data-act="endTurn" title="Let the next player build, or start the next turn">Done building ➜</button>
+    <div class="ctxText tip"><small>🔨 Between turns: build or buy cards. No trading.</small></div>`;
   const offer = S.offer && S.offer.from === meIdx()
     ? `<div class="ctxText"><small>🤝 Waiting for ${whoHtml(S.players[S.offer.to])}… <button class="small" data-act="withdrawOffer">Withdraw</button></small></div>`
     : '<div class="ctxText tip"><small>Build, trade or buy cards first.</small></div>';
@@ -235,9 +252,9 @@ function diceHtml() {
 function renderLeft() {
   const el = $('leftPanel');
   if (!S || S.phase === 'over' || !isWide()) { el.classList.add('hidden'); return; }
-  const i = meIdx(), ready = canAct(), why = !myTurn() ? 'Not your turn' : 'Roll the dice first';
+  const i = meIdx(), ready = canAct() && !S.between, why = !myTurn() ? 'Not your turn' : S.between ? 'No trading between turns' : 'Roll the dice first';
   const best = S.phase === 'play' ? Math.min(...RES.map(r => rateFor(i, r))) : 4;
-  const who = isOnline() ? 'you' : esc(cur().name);
+  const who = isOnline() || me().name === 'You' ? 'you' : esc(me().name);
   el.innerHTML = `
     <div class="lpSec diceSec"><div class="costHead">🎲 Dice</div>${diceHtml()}</div>
     <div class="lpSec"><div class="costHead">What ${who} can buy${S.phase === 'setup' ? '<small>Setup pieces are free</small>' : '<small>Click or drag to build</small>'}</div>${costRows(i)}</div>
@@ -303,7 +320,7 @@ function renderDock() {
 
   dock.innerHTML = `
     ${wide ? '' : `<div class="costStrip">${costRows(i)}</div>`}
-    <div class="sec handSec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${isOnline() ? 'Your' : esc(p.name) + '’s'} cards</b></div>
+    <div class="sec handSec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${whose(p)} cards</b></div>
       <div class="row cards">${hand}<span class="gap"></span>${devs}</div></div>
     <div class="divider"></div>
     <div class="sec buySec"><div class="secLbl">Buy</div><div class="row cards">${pieces}${buyDevCard}</div></div>
@@ -329,10 +346,10 @@ function renderScore() {
   const list = S.players.map((q, j) => {
     const n = over || j === i ? totalVP(j) : publicVP(j);
     return `<div class="scRow ${j === S.current && !over ? 'active' : ''}" style="--pc:${q.color}" title="${esc(q.name)}: ${n} points${j === i || over ? '' : ' shown (secret cards not counted)'}">
-      <span class="dot"></span><span class="nm">${esc(q.name)}</span><b>${n}</b>${bar(n, q.color)}</div>`;
+      <span class="dot"></span><span class="nm">${esc(q.name)}${q.bot ? ' 🤖' : ''}</span><b>${n}</b>${bar(n, q.color)}</div>`;
   }).join('');
   el.innerHTML = `
-    <div class="costHead">${isOnline() ? 'Your points' : `${esc(p.name)}’s points`}</div>
+    <div class="costHead">${whose(p)} points</div>
     <div class="scBig" style="--pc:${p.color}"><span class="n">${vp}</span><span class="of">/ ${WIN_VP}</span></div>
     ${bar(vp, p.color)}
     <div class="scParts">${parts.join(' · ') || 'Build villages to score'}${vp < WIN_VP && !over ? `<br><b>${WIN_VP - vp}</b> more to win` : ''}</div>
@@ -409,6 +426,7 @@ function renderHint() {
     if (ui.drag) txt = `Drop the ${ui.drag.kind === 'bandit' ? 'Bandit' : PIECES[ui.drag.kind].name} on a glowing spot · Esc to cancel`;
     else if (!myTurn()) txt = `${whoHtml(cur())}'s turn`;
     else if (S.phase === 'setup') txt = `${who} — place a <b>${S.setupPiece === 'village' ? 'Village on a corner' : 'Road beside it'}</b>`;
+    else if (S.between && !S.pending) txt = `🔨 ${who} — build between turns, or press Done`;
     else if (S.pending && S.pending.type === 'bandit') txt = `${who} — move the <b>Bandit</b> to another tile`;
     else if (S.pending && S.pending.type === 'roads') txt = `${who} — place ${S.pending.left} free road${S.pending.left > 1 ? 's' : ''}`;
     else if (!S.rolled && !ui.rolling) txt = isOnline() ? `${who} — roll the dice` : `${who}'s turn — roll the dice`;
@@ -435,6 +453,12 @@ function rollPop(d) {
   ui.popTimer = setTimeout(() => el.classList.add('hidden'), 2200);
 }
 
+// on a phone the coach card sits at the top: frame the board below it
+function coachTop(min) {
+  const c = $('coach');
+  if (isWide() || c.classList.contains('hidden')) return min;
+  return Math.max(min, c.getBoundingClientRect().bottom + 8);
+}
 // Tell the 3D view how much of the window the floating panels cover, so the
 // board is framed in the free space between them.
 function layout() {
@@ -446,9 +470,10 @@ function layout() {
   rs.setProperty('--dock-h', dockH + 'px');
   const drawerOpen = !$('drawer').classList.contains('hidden');
   const lp = $('leftPanel'), left = lp.classList.contains('hidden') ? 0 : lp.getBoundingClientRect().right + 10;
+  rs.setProperty('--left-w', left + 'px');
   const sc = $('scoreCard'), right = sc.classList.contains('hidden') || !isWide() ? 0 : window.innerWidth - sc.getBoundingClientRect().left + 10;
   Board3D.setInsets({
-    top: top.bottom + 50,                       // room for the hint line below the strip
+    top: coachTop(top.bottom + 50),              // room for the hint line below the strip (and the coach on a phone)
     bottom: dockH ? dockH + 20 : 10,
     left,
     right: isWide() ? Math.max(drawerOpen ? 360 : 0, right) : 0,
@@ -461,7 +486,7 @@ function rulesHtml() {
   <p><b>Goal:</b> be the first to reach <b>${WIN_VP} victory points</b> on your own turn.</p>
   <h3>The island</h3>
   <p>19 tiles: Forest 🪵, Hills 🧱, Pasture 🐑, Fields 🌾, Mountains 🪨 and one Desert. Each tile except the Desert has a number from 2 to 12. The dots under a number show how often it comes up. Red 6 and 8 are the most common.</p>
-  <p><b>5 or 6 players</b> play on the big island: 30 tiles with two Deserts, 11 harbours, ${Object.values(DEV).reduce((s, d) => s + d.count, 0) + Object.values(BIG.extraDev).reduce((a, b) => a + b, 0)} development cards and ${BIG.bank} of each resource in the bank.</p>
+  <p><b>5 or 6 players</b> play on the big island: 30 tiles with two Deserts, 11 harbours, ${Object.values(DEV).reduce((s, d) => s + d.count, 0) + Object.values(BIG.extraDev).reduce((a, b) => a + b, 0)} development cards and ${BIG.bank} of each resource in the bank. With <b>Build between turns</b> on (the default), after each turn every other player in order may build and buy development cards, but not trade or play cards. Victory then counts at the start of your own turn.</p>
   <p>A <b>fair map</b> (an option when starting) keeps tiles of the same kind apart, keeps any corner from getting too rich, and gives every resource a fair share of the good numbers.</p>
   <p><b>Villages and Towns stand on the corners</b> where up to three tiles meet, and produce from every tile they touch. <b>Roads run along the sides</b> between corners.</p>
   <h3>Setup</h3>
@@ -504,17 +529,239 @@ const resOptions = (sel, filter) => RES.filter(r => !filter || filter(r)).map(r 
 
 // The game options: fair map, seasons and weather, how the island looks. Shown in the menu for a
 // game on this PC, and in the lobby of an online room, where only the host can change them.
-function optsHtml(o, canEdit) {
+// Map: random, fair, or the island made in the map editor (✏️ opens it)
+function mapSeg(o, canEdit) {
+  const now = o.map === 'mine' ? 'mine' : o.fair ? 'fair' : 'random';
+  const b = (v, label, tip) => `<button class="small ${now === v ? 'primary' : ''}" ${canEdit ? `data-act="setMap" data-v="${v}"` : 'disabled'} title="${esc(tip)}">${label}</button>`;
+  return `<div class="seg">${b('random', 'Random', 'Tiles and numbers at random (red 6 and 8 never touch)')}${b('fair', 'Fair', 'Same tiles kept apart, no corner too rich, good numbers shared fairly')}${b('mine', 'My island', 'The island you made in the map editor')}</div>
+    ${canEdit ? '<button class="small" data-act="openEditor" title="Make your own island">✏️ Edit</button>' : ''}`;
+}
+function optsHtml(o, canEdit, big) {
   const seg = (k, choices) => `<div class="seg">${choices.map(([v, label, tip]) => {
     const on = String(o[k]) === String(v);
     return `<button class="small ${on ? 'primary' : ''}" ${canEdit ? `data-act="setOpt" data-k="${k}" data-v="${v}"` : 'disabled'} title="${esc(tip || '')}">${label}</button>`;
   }).join('')}</div>`;
   return `<div class="opts">
-    <div class="optRow"><span class="optLbl">⚖️ Map</span>${seg('fair', [[false, 'Random', 'Tiles and numbers at random (red 6 and 8 never touch)'], [true, 'Fair', 'Same tiles kept apart, no corner too rich, good numbers shared fairly']])}</div>
+    <div class="optRow"><span class="optLbl">⚖️ Map</span>${mapSeg(o, canEdit)}</div>
     <div class="optRow"><span class="optLbl">🌦 Weather</span>${seg('weather', [['off', 'Off', 'Always clear summer'], ['look', 'Looks only', 'Seasons and weather change the island, not the rules'], ['play', 'Affects play', 'Winter freezes the Fields, storms close the harbours, and more (see Rules)']])}</div>
     <div class="optRow"><span class="optLbl">🏝 Island</span>${seg('theme', Object.entries(THEMES).map(([k, t]) => [k, t.name]))}</div>
+    ${big ? `<div class="optRow"><span class="optLbl">🔨 Between turns</span>${seg('between', [[true, 'Build', 'After each turn the others may build and buy cards, one after another'], [false, 'Off', 'Only build on your own turn']])}</div>` : ''}
   </div>`;
 }
+// ================================================================ tutorial and tips
+// "Learn to play" starts a game against one easy computer player with a coach card that says
+// what to do at each step. In other games, short tips show the first time something comes up
+// (once per device; they can be switched off in the menu).
+const TIPS_KEY = 'hexhold-tips', TIPS_SEEN_KEY = 'hexhold-tips-seen';
+const tipsOn = () => { try { return localStorage.getItem(TIPS_KEY) !== 'off'; } catch (e) { return true; } };
+function tipsSeen() { try { return JSON.parse(localStorage.getItem(TIPS_SEEN_KEY)) || {}; } catch (e) { return {}; } }
+function markTip(k) { const s = tipsSeen(); s[k] = 1; try { localStorage.setItem(TIPS_SEEN_KEY, JSON.stringify(s)); } catch (e) { /* storage unavailable */ } }
+const isTutorial = () => !!(S && S.opts && S.opts.tutorial && !isOnline());
+
+// What the coach says right now in a tutorial game: [title, text], or null.
+function tutorialStep() {
+  const p = S.players[0], bot = esc(S.players[1].name);
+  if (S.phase === 'over') return null;
+  if (S.phase === 'setup') {
+    if (S.current !== 0) return [`${bot} is placing pieces`, `${bot} is your computer opponent. Watch where it builds: it likes corners that touch big numbers.`];
+    const second = S.setupStep >= S.players.length;
+    if (S.setupPiece === 'road') return ['Now a Road', 'Put a <b>Road</b> on a side next to your new Village. Roads lead to new corners, where you can build more Villages later.'];
+    return second
+      ? ['Your second Village', 'This one pays out at once: <b>1 card from every tile it touches</b>. Try to reach resources your first Village lacks.']
+      : ['Welcome to Hexhold! 👋', `Every tile makes one resource: Forest ${resIcon('timber')}, Hills ${resIcon('brick')}, Pasture ${resIcon('wool')}, Fields ${resIcon('grain')}, Mountains ${resIcon('ore')}. When a tile's number is rolled, each Village on its corners gets a card.<br><b>Place your first Village:</b> drag it from the bar below onto a glowing corner. Corners touching 6, 8, 5 or 9 pay most often: more dots under a number means it comes up more.`];
+  }
+  const pend = S.pending;
+  if (pend && pend.type === 'discard' && pend.queue.includes(0)) return ['Too many cards', 'A 7 was rolled while you held more than 7 cards, so half of them go back to the bank. Keep the ones you need most.'];
+  if (S.current !== 0) {
+    if (pend && (pend.type === 'bandit' || pend.type === 'steal')) return ['A 7!', `On a 7 nothing produces and ${bot} moves the Bandit. It may steal one of your cards.`];
+    return [`${bot}'s turn`, `Every roll pays everyone, so ${bot}'s dice can bring you cards too. Watch your hand in the bar below.`];
+  }
+  if (pend && pend.type === 'bandit') return ['A 7: move the Bandit', `Nothing produces on a 7. Drag the <b>Bandit</b> onto another tile: it blocks that tile until it moves again, and you steal a card from a player with a building there. One of ${bot}'s best tiles is a good choice.`];
+  if (pend && pend.type === 'steal') return ['Steal a card', 'Pick whose card to take.'];
+  if (pend && pend.type === 'roads') return ['Road Building', `Place ${pend.left} free Road${pend.left > 1 ? 's' : ''} on glowing sides.`];
+  if (pend) return null;
+  if (!S.rolled) {
+    if (S.round <= 1) return ['Roll the dice', 'Press <b>🎲 Roll dice</b> on the left, or the space bar. Every tile showing the total pays every building on its corners, yours and your opponent\'s.'];
+    return ['Your turn', 'Roll the dice to start your turn.'];
+  }
+  const can = PIECE_ORDER.filter(k => pieceState(k).ok);
+  const card = p.dev.find(c => c.type !== 'vp' && !devBlock(c));
+  if (card) return [`Play ${DEV[card.type].name}`, `${DEV[card.type].text} Click the card in your bar to play it. One card per turn.`];
+  if (can.includes('town')) return ['Build a Town', 'You can grow a Village into a <b>Town</b>: it counts 2 points and produces 2 cards instead of 1. Drag the Town onto one of your Villages, or click its row on the left.'];
+  if (can.includes('village')) return ['Build a Village', 'You can afford a <b>Village</b> and you have a free corner on your road. Each Village is 1 point and brings new income. Drag it onto a glowing corner.'];
+  if (canBuyDev()) return ['Buy a development card', `You can buy a <b>development card</b> (${costHtml(COSTS.dev)}): click its row on the left. Knights move the Bandit, some cards give resources or roads, and some are worth a point.`];
+  if (can.includes('road')) return ['Build a Road', 'You can afford a <b>Road</b>. Roads lead toward free corners; a Village needs a corner with no building on the corners next to it.'];
+  if (RES.some(r => p.res[r] >= rateFor(0, r))) return ['Trade with the bank', `You hold ${Math.min(...RES.map(r => rateFor(0, r)))} or more of one resource. Click <b>⚓ Bank</b> on the left to swap them for 1 card you need. Harbours on the coast give better rates.`];
+  if (resTotal(p) >= 2 && !S.offer) return ['Trade, or end your turn', `Click <b>🤝 With players</b> to offer ${bot} a swap; it accepts deals that help it. Or press <b>End turn</b> (bottom right) and keep collecting.`];
+  return ['End your turn', 'Nothing to build yet. Press <b>End turn</b> (bottom right). Careful: holding more than 7 cards when a 7 is rolled costs you half of them.'];
+}
+
+// First-time tips for normal games, in order of priority: [key, when, text]
+const TIPS = [
+  ['setup', () => S.phase === 'setup' && S.setupPiece === 'village', 'Corners where big numbers meet (6, 8, 5, 9) pay most often. Click a tile to see its number and how often it comes up.'],
+  ['roll', () => S.phase === 'play' && !S.rolled && !S.pending, 'Roll with the button on the left, or press the space bar.'],
+  ['bandit', () => S.pending && S.pending.type === 'bandit', 'Drag the Bandit onto a tile to block it and steal a card from someone with a building there.'],
+  ['between', () => S.between && !S.pending, 'Between turns you may build or buy cards, but not trade. Press <b>Done building</b> when you are finished.'],
+  ['dev', () => S.rolled && !S.pending && me().dev.some(c => c.type !== 'vp' && !devBlock(c)), 'You can play a development card: click it in your bar. One per turn, and not on the turn you bought it.'],
+  ['build', () => S.phase === 'play' && S.rolled && !S.pending && PIECE_ORDER.some(k => pieceState(k).ok), 'A lit row under "What you can buy" means you can afford it: click it, or drag the piece from the bar onto the map.'],
+  ['bank', () => S.phase === 'play' && S.rolled && !S.pending && !S.between && RES.some(r => me().res[r] >= rateFor(meIdx(), r)), 'You have enough of one resource to trade with the bank: try <b>⚓ Bank</b> on the left.'],
+];
+function currentTip() {
+  if (!tipsOn() || isTutorial() || !S || S.phase === 'over' || !myTurn() || ui.modal || ui.rolling) return null;
+  if (ui.tip) {                                   // a tip stays while its moment lasts
+    const t = TIPS.find(x => x[0] === ui.tip);
+    if (t && t[1]()) return t;
+    ui.tip = null;
+  }
+  const key = S.phase + S.turn + ':' + S.setupStep;   // at most one new tip per turn
+  if (ui.tipKey === key) return null;
+  const seen = tipsSeen(), t = TIPS.find(x => !seen[x[0]] && x[1]());
+  if (t) { ui.tip = t[0]; ui.tipKey = key; markTip(t[0]); }
+  return t || null;
+}
+
+function renderCoach() {
+  const el = $('coach');
+  let html = '';
+  if (S && isTutorial() && !ui.modal) {
+    const step = tutorialStep();
+    if (ui.coachHidden) html = `<button class="small coachOpen" data-act="coachShow" title="Show the coach">🎓 Coach</button>`;
+    else if (step) html = `<div class="coachCard"><div class="coachHead">🎓 <b>${step[0]}</b><button class="small" data-act="coachHide" title="Hide the coach">Hide</button></div>
+      <div class="coachBody">${step[1]}</div>
+      <div class="coachFoot"><span>You have <b>${totalVP(0)}</b> of ${WIN_VP} points</span><button class="small" data-act="rules">Rules</button></div></div>`;
+  } else if (S) {
+    const t = currentTip();
+    if (t) html = `<div class="coachCard tip"><div class="coachBody">💡 ${t[2]}</div>
+      <div class="coachFoot"><button class="small" data-act="tipsOff">No more tips</button><button class="small primary" data-act="tipOk">Got it</button></div></div>`;
+  }
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  el.classList.toggle('hidden', !html);
+}
+const COACH_ACTIONS = {
+  tutorial: () => {
+    if (ui.online) leaveRoom();
+    ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null; ui.notice = '';
+    ui.coachHidden = false; ui.viewer = null;
+    Board3D.resetView();
+    newGame([ui.names[0].trim() || 'You', 'Ada'], [COLORS[ui.colors[0]], COLORS[ui.colors[0] === 1 ? 0 : 1]],
+      { fair: true, weather: 'off', theme: ui.opts.theme, map: 'random', tutorial: true }, ['', 'easy']);
+  },
+  coachHide: () => { ui.coachHidden = true; render(); },
+  coachShow: () => { ui.coachHidden = false; render(); },
+  tipOk: () => { ui.tip = null; render(); },
+  tipsOff: () => { try { localStorage.setItem(TIPS_KEY, 'off'); } catch (e) { /* storage unavailable */ } ui.tip = null; render(); toast('Tips are off. Switch them on again in the menu.'); },
+  setTips: d => { try { localStorage.setItem(TIPS_KEY, d.v); } catch (e) { /* storage unavailable */ } if (d.v === 'on') { try { localStorage.removeItem(TIPS_SEEN_KEY); } catch (e) { /* storage unavailable */ } } render(); },
+};
+
+// ================================================================ map editor
+// Paint your own island in 2D: pick a terrain or a number, then click tiles. One island is kept
+// on this device for each size; choose "My island" under Map to play on it (online too, as host).
+const MAP_KEY = 'hexhold-map-';
+const TERRAIN_COLOR = { forest: '#2f6b35', hills: '#b4562f', pasture: '#8cc35a', fields: '#e2c04a', mountains: '#8a8f98', desert: '#dcc68f' };
+const TERRAIN_ICON = { forest: '🌲', hills: '🧱', pasture: '🐑', fields: '🌾', mountains: '⛰️', desert: '🏜️' };
+function loadMap(big) {
+  try { const m = JSON.parse(localStorage.getItem(MAP_KEY + (big ? 'big' : 'normal'))); return mapOK(m, big) ? m : null; } catch (e) { return null; }
+}
+// work on the geometry of the other island for a moment (the editor can show either size)
+function withGeo(big, fn) { const keep = GEO; GEO = makeGeo(big); try { return fn(); } finally { GEO = keep; } }
+const randomMap = big => withGeo(big, () => genMap(false));
+// options for a new game: a "My island" choice brings the saved island of the right size along
+function withMap(o, big) {
+  if (o.map !== 'mine') return o;
+  const m = loadMap(big);
+  if (m) return { ...o, mapData: m };
+  toast(`No ${big ? 'big ' : ''}island of your own is saved yet, so this one is random.`);
+  return { ...o, map: 'random' };
+}
+function openEditor(big) {
+  ui.ed = { big: !!big, tiles: (loadMap(big) || randomMap(big)).map(t => ({ ...t })), brush: 'forest', back: ui.modal };
+  ui.modal = 'mapEdit';
+  render();
+}
+// what is wrong (stops saving) and what is merely unusual about the island
+function mapProblems(e) {
+  const geo = makeGeo(e.big), T = e.tiles, errors = [], warns = [];
+  const noNum = T.filter(t => t.terrain !== 'desert' && !t.num).length;
+  if (noNum) errors.push(`${noNum} land tile${noNum > 1 ? 's have' : ' has'} no number yet.`);
+  let red = 0, same = 0;
+  geo.hexes.forEach(h => h.nbrs.forEach(n => {
+    if (n < h.id) return;
+    const a = T[h.id].num, b = T[n].num;
+    if ((a === 6 || a === 8) && (b === 6 || b === 8)) red++;
+    else if (a && a === b) same++;
+  }));
+  if (red) warns.push(`${red} pair${red > 1 ? 's' : ''} of red numbers (6, 8) touch.`);
+  if (same) warns.push(`${same} pair${same > 1 ? 's' : ''} of equal numbers touch.`);
+  const want = e.big ? BIG.terrain : TERRAIN_BAG, missing = RES.filter(r => !T.some(t => TERRAIN[t.terrain].res === r));
+  if (missing.length) warns.push(`Nothing produces ${missing.map(r => RES_INFO[r].name).join(', ')}.`);
+  else if (Object.keys(want).some(k => T.filter(t => t.terrain === k).length !== want[k])) warns.push('The mix of tiles differs from the usual one.');
+  return { errors, warns };
+}
+function editorHtml() {
+  const e = ui.ed, geo = makeGeo(e.big), H = geo.hexes;
+  const xs = H.map(h => h.x), zs = H.map(h => h.z);
+  const x0 = Math.min(...xs) - 1.1, z0 = Math.min(...zs) - 1.2, w = Math.max(...xs) + 1.1 - x0, hgt = Math.max(...zs) + 1.2 - z0;
+  const corner = (h, i) => { const a = (60 * i - 30) * Math.PI / 180; return `${(h.x + 0.97 * Math.cos(a)).toFixed(3)},${(h.z + 0.97 * Math.sin(a)).toFixed(3)}`; };
+  const tiles = H.map(h => {
+    const t = e.tiles[h.id], red = t.num === 6 || t.num === 8;
+    return `<g class="edHex" data-act="paintHex" data-h="${h.id}">
+      <polygon points="${[0, 1, 2, 3, 4, 5].map(i => corner(h, i)).join(' ')}" fill="${TERRAIN_COLOR[t.terrain]}"/>
+      <text x="${h.x}" y="${h.z - 0.42}" class="edIc">${TERRAIN_ICON[t.terrain]}</text>
+      ${t.terrain === 'desert' ? '' : t.num
+        ? `<circle cx="${h.x}" cy="${h.z + 0.18}" r="0.36" class="edTok"/><text x="${h.x}" y="${h.z + 0.2}" class="edNum ${red ? 'red' : ''}">${t.num}</text>`
+        : `<circle cx="${h.x}" cy="${h.z + 0.18}" r="0.36" class="edTok none"/><text x="${h.x}" y="${h.z + 0.2}" class="edNum none">?</text>`}
+    </g>`;
+  }).join('');
+  const brush = (b, label, tip, extra = '') => `<button class="small edBrush ${e.brush === b ? 'primary' : ''}" data-act="edBrush" data-b="${b}" title="${esc(tip)}" ${extra}>${label}</button>`;
+  const counts = Object.keys(TERRAIN).map(k => `${TERRAIN_ICON[k]} ${e.tiles.filter(t => t.terrain === k).length}`).join(' · ');
+  const { errors, warns } = mapProblems(e);
+  return `<div class="modal wide editor">
+    <h2>🗺 Map editor</h2>
+    <div class="row edTop">
+      <span class="seg">${[[false, 'Normal (19 tiles)'], [true, 'Big (30 tiles, 5–6 players)']].map(([b, l]) => `<button class="small ${e.big === b ? 'primary' : ''}" data-act="edSize" data-big="${b}">${l}</button>`).join('')}</span>
+      <span class="hint">${counts}</span>
+    </div>
+    <div class="edBody">
+      <svg class="edMap" viewBox="${x0.toFixed(2)} ${z0.toFixed(2)} ${w.toFixed(2)} ${hgt.toFixed(2)}">${tiles}</svg>
+      <div class="edSide">
+        <div class="costHead">Terrain</div>
+        <div class="edPal">${Object.keys(TERRAIN).map(k => brush(k, `${TERRAIN_ICON[k]} ${TERRAIN[k].name}`, `Paint ${TERRAIN[k].name}`, `style="--tc:${TERRAIN_COLOR[k]}"`)).join('')}</div>
+        <div class="costHead">Number</div>
+        <div class="edPal nums">${[2, 3, 4, 5, 6, 8, 9, 10, 11, 12].map(n => brush('n' + n, `<b class="${n === 6 || n === 8 ? 'red' : ''}">${n}</b><small>${'•'.repeat(pips(n))}</small>`, `Put a ${n} on a tile (${pips(n)} of 36 rolls)`)).join('')}${brush('n0', '✕', 'Take the number off a tile')}</div>
+        <div class="hint">Pick a terrain or a number, then click tiles on the map.</div>
+        <div class="row"><button class="small" data-act="edRandom" title="A new random island">🎲 Random island</button>
+          <button class="small" data-act="edShuffle" title="Keep the tiles, place the numbers again (red ones apart)">🔀 Shuffle numbers</button></div>
+        <div class="edWarn">${errors.map(x => `<div class="err">⛔ ${x}</div>`).join('')}${warns.map(x => `<div>⚠️ ${x}</div>`).join('')}${!errors.length && !warns.length ? '<div class="ok">✅ Ready to play.</div>' : ''}</div>
+      </div>
+    </div>
+    <div class="footer"><button data-act="edClose">Cancel</button>
+      <button class="primary" data-act="edSave" ${errors.length ? 'disabled title="Give every land tile a number first"' : ''}>Save and play on it</button></div>
+  </div>`;
+}
+const ED_ACTIONS = {
+  openEditor: () => openEditor(ui.count > 4 || (ui.online && ui.online.room && ui.online.room.seats.length > 4)),
+  edBrush: d => { ui.ed.brush = d.b; render(); },
+  edSize: d => { const back = ui.ed.back; openEditor(d.big === 'true'); ui.ed.back = back; },
+  paintHex: d => {
+    const t = ui.ed.tiles[+d.h], b = ui.ed.brush;
+    if (b[0] === 'n') { if (t.terrain === 'desert') { toast('A Desert has no number.'); return; } t.num = +b.slice(1); }
+    else { t.terrain = b; if (b === 'desert') t.num = 0; }
+    Music.sfx('pick');
+    render();
+  },
+  edRandom: () => { ui.ed.tiles = randomMap(ui.ed.big); render(); },
+  edShuffle: () => { const e = ui.ed; e.tiles = withGeo(e.big, () => genMap(false, e.tiles.map(t => t.terrain))); render(); },
+  edClose: () => { ui.modal = ui.ed.back; ui.ed = null; render(); },
+  edSave: () => {
+    const e = ui.ed;
+    if (mapProblems(e).errors.length) return;
+    try { localStorage.setItem(MAP_KEY + (e.big ? 'big' : 'normal'), JSON.stringify(e.tiles)); } catch (x) { /* storage unavailable */ }
+    ui.modal = e.back; ui.ed = null;
+    setOpts({ map: 'mine' });
+    toast(`Saved. New ${e.big ? '5–6 player ' : ''}games use your island while “My island” is chosen.`);
+  },
+};
+
 // the next colour (from c on) that nobody else has taken
 function nextColor(c, taken) {
   for (let k = 1; k <= COLORS.length; k++) { const n = (c + k) % COLORS.length; if (!taken.includes(n)) return n; }
@@ -528,8 +775,10 @@ function menuHtml() {
   const m = ui.modal, saved = loadSave(), canContinue = saved && saved.phase !== 'over';
   const inputs = [];
   for (let i = 0; i < ui.count; i++) {
+    const b = ui.bots[i];
     inputs.push(`<div class="row">${colorDot(ui.colors[i], 'pickColor', i)}
-      <input data-name="${i}" maxlength="16" placeholder="Player ${i + 1}" value="${esc(ui.names[i])}"></div>`);
+      <input data-name="${i}" maxlength="16" placeholder="${b ? BOT_NAMES[i] : `Player ${i + 1}`}" value="${esc(ui.names[i])}">
+      <button class="small botBtn ${b ? 'on' : ''}" data-act="toggleBot" data-i="${i}" title="Click to switch between a person, a normal computer player and an easy one">${b ? `🤖 ${BOT_LEVELS[b]}` : '👤 Person'}</button></div>`);
   }
   let online;
   if (!Net.available) {
@@ -548,6 +797,9 @@ function menuHtml() {
     <h2>⬢ Hexhold</h2>
     <p>Settle an island: roll for resources, build roads, villages and towns, trade, and race to ${WIN_VP} victory points.</p>
     ${ui.notice ? `<p class="notice">${esc(ui.notice)}</p>` : ''}
+    <div class="learnRow"><button class="primary" data-act="tutorial">🎓 Learn to play</button>
+      <span class="hint">A guided first game against one easy computer player.</span>
+      <span class="tipsSeg">💡 Tips <span class="seg">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button class="small ${(tipsOn() ? 'on' : 'off') === v ? 'primary' : ''}" data-act="setTips" data-v="${v}" title="${v === 'on' ? 'Short tips the first time something comes up' : 'No tips'}">${l}</button>`).join('')}</span></span></div>
     <div class="menuCols">
       <div class="box"><h4>🖥 Everyone on this PC</h4>
         <div class="row">Players:
@@ -555,7 +807,7 @@ function menuHtml() {
         </div>
         <div class="playerInputs">${inputs.join('')}</div>
         ${ui.count > 4 ? '<p class="hint">The big island: 30 tiles, more harbours and cards.</p>' : ''}
-        ${optsHtml(ui.opts, true)}
+        ${optsHtml(ui.opts, true, ui.count > 4)}
         <div class="row">
           ${canContinue ? '<button data-act="continue">Continue saved game</button>' : ''}
           <button class="primary" data-act="start">Start</button>
@@ -598,7 +850,13 @@ function lobbyHtml() {
   const colors = seatColors(room.seats);
   const seats = Array.from({ length: MAX_PLAYERS }, (_, i) => {
     const s = room.seats[i];
-    if (!s) return `<div class="seat empty"><span class="hint">Free seat</span></div>`;
+    if (!s) return host && i === room.seats.length
+      ? `<div class="seat empty"><button class="small" data-act="addBot" title="Fill this seat with a computer player">🤖 Add computer</button></div>`
+      : `<div class="seat empty"><span class="hint">Free seat</span></div>`;
+    if (s.bot) {
+      return `<div class="seat bot">${colorDot(colors[i], null, i)}<b>${esc(s.name)}</b><span class="vpTag">🤖 ${BOT_LEVELS[s.bot] || 'Normal'}</span>
+        ${host ? `<span class="botCtl"><button class="small" data-act="botLevel" data-i="${i}" title="Switch between normal and easy">Level</button><button class="small" data-act="removeBot" data-i="${i}" title="Remove this computer player">✕</button></span>` : ''}</div>`;
+    }
     const mine = s.id === Net.myId;
     return `<div class="seat">${colorDot(colors[i], mine ? 'pickSeatColor' : null, i, 'Your colour: click for another')}<b>${esc(s.name)}</b>
       ${mine ? '<span class="vpTag">you</span>' : ''}${s.id === room.host ? '<span class="hint">host</span>' : ''}</div>`;
@@ -612,7 +870,7 @@ function lobbyHtml() {
       <button data-act="copyLink">Copy link</button></div>
     <div class="seats">${seats}</div>
     ${room.seats.length > 4 ? '<p class="hint">5–6 players: you will play on the big island.</p>' : ''}
-    <div class="box"><h4>Game options${host ? '' : ` <span class="hint">· ${esc(hostName)} chooses</span>`}</h4>${optsHtml(ro, host)}</div>
+    <div class="box"><h4>Game options${host ? '' : ` <span class="hint">· ${esc(hostName)} chooses</span>`}</h4>${optsHtml(ro, host, room.seats.length > 4)}</div>
     <div class="footer"><button data-act="leaveRoom">Leave</button>
       ${host
         ? `<span class="hint">${room.seats.length < 2 ? 'Waiting for at least one more player…' : 'Everyone in? Then start.'}</span>
@@ -627,7 +885,9 @@ function renderOverlay() {
   const m = ui.modal;
   const pend = S && S.pending;
   const lobby = ui.online && (ui.online.room === undefined || (ui.online.room && ui.online.room.status !== 'playing'));
-  if (m === 'rules') {
+  if (m === 'mapEdit' && ui.ed) {
+    html = editorHtml();
+  } else if (m === 'rules') {
     html = `<div class="modal wide">${rulesHtml()}</div>`;
   } else if (m === 'menu' || (!S && !ui.online)) {
     html = menuHtml();
@@ -653,8 +913,8 @@ function renderOverlay() {
       <p class="hint">You have ${fmtRes(mine.res) || 'no cards'}.</p>
       <div class="footer" style="justify-content:center">
         <button data-act="declineOffer">Decline</button><button class="primary" data-act="acceptOffer" ${ok ? '' : 'disabled title="You don\'t have those cards"'}>Accept</button></div></div>`;
-  } else if (pend && pend.type === 'discard' && (!isOnline() || pend.queue.includes(meIdx()))) {
-    const j = isOnline() ? meIdx() : pend.queue[0], q = S.players[j], need = pend.need[j];
+  } else if (pend && pend.type === 'discard' && (isOnline() ? pend.queue.includes(meIdx()) : pend.queue.some(x => !S.players[x].bot))) {
+    const j = isOnline() ? meIdx() : pend.queue.find(x => !S.players[x].bot), q = S.players[j], need = pend.need[j];
     if (!ui.discard || ui.discard.j !== j) ui.discard = { j, sel: emptyRes() };
     const d = ui.discard, chosen = sumRes(d.sel);
     html = `<div class="modal" style="--pc:${q.color}"><h2>${esc(q.name)}: return ${need} cards</h2>
@@ -765,11 +1025,13 @@ function renderBoard() {
 }
 
 function render() {
-  renderTop(); renderDock(); renderLeft(); renderScore(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderDice();
+  noteViewer();
+  renderTop(); renderDock(); renderLeft(); renderScore(); renderDrawer(); renderTileCard(); renderOverlay(); renderHint(); renderCoach(); renderDice();
   layout();
   renderBoard();
   Music.ambience(worldNow().weather);
   if (!S) return;
+  botTick();
   playSounds();
   // a new turn: say whose it is
   if (S.phase === 'play' && !S.awaitingHandoff && ui.seenTurn !== S.turn) {
@@ -777,6 +1039,11 @@ function render() {
     ui.seenTurn = S.turn;
     if (isOnline()) toast(myTurn() ? '🎲 <b>Your turn!</b>' : `${whoHtml(cur())}'s turn · Round ${S.round}`);
     else toast(`${whoHtml(cur())}'s turn · Round ${S.round}`);
+  }
+  // building between turns (5–6 players): tell the player whose go it is
+  if (S.between && ui.seenBetween !== S.turn + ':' + S.current) {
+    ui.seenBetween = S.turn + ':' + S.current;
+    if (myTurn()) toast(`🔨 ${isOnline() ? 'You' : whoHtml(cur())} may build between turns.`);
   }
   if (S.lastSteal && JSON.stringify(S.lastSteal) !== ui.seenSteal) {
     ui.seenSteal = JSON.stringify(S.lastSteal);
@@ -831,7 +1098,7 @@ const REDUCE_MOTION = window.matchMedia && matchMedia('(prefers-reduced-motion: 
 function flyGains(sum) {
   const lr = S && S.lastRoll;
   if (!lr || !lr.gains || lr.sum !== sum || REDUCE_MOTION || document.hidden || !Board3D.ok) return;
-  const handOwner = isOnline() ? meIdx() : S.current;
+  const handOwner = meIdx();
   let k = 0;
   for (const [js, g] of Object.entries(lr.gains)) {
     const j = +js;
@@ -927,6 +1194,100 @@ function remoteDice() {
   setTimeout(finish, 4500);
 }
 
+// ================================================================ computer players
+// Bots move one step at a time with a short pause, so everyone can follow. On one PC this
+// screen runs them; online the host's device does, and everyone sees the moves arrive.
+const isBot = i => !!(S && S.players[i] && S.players[i].bot);
+const runsBots = () => !!S && (!isOnline() || (ui.online.room && ui.online.room.host === Net.myId));
+const BOT_PACE = { setup: 650, roll: 900, move: 1000, end: 700, discard: 700, offer: 1300 };
+
+// What a bot has to do right now: { delay, run } or null.
+function botTask() {
+  if (!S || S.phase === 'over' || ui.rolling) return null;
+  const i = S.current, pend = S.pending;
+  if (S.phase === 'setup') {
+    if (!isBot(i)) return null;
+    return { delay: BOT_PACE.setup, run: () => act(() => { if (isBot(S.current) && S.phase === 'setup') { const t = Bot.setupMove(S.current); if (t && t.id !== null) place(S.setupPiece, t); } }) };
+  }
+  if (S.awaitingHandoff) return null;
+  if (pend && pend.type === 'discard') {
+    const j = pend.queue.find(isBot);
+    if (j === undefined) return null;
+    return { delay: BOT_PACE.discard, run: () => act(() => { const p = S.pending; if (p && p.type === 'discard' && p.queue.includes(j)) discard(j, Bot.discardPick(j, p.need[j])); }) };
+  }
+  // an offer from a person, sent to a bot (online)
+  if (S.offer && isBot(S.offer.to)) {
+    return { delay: BOT_PACE.offer, run: () => act(() => {
+      const o = S.offer;
+      if (!o || !isBot(o.to)) return;
+      S.offer = null;
+      if (Bot.acceptTrade(o.to, o.from, o.give, o.get) && playerTrade(o.to, o.give, o.get)) return;
+      log(`${S.players[o.to].name} declined ${S.players[o.from].name}'s offer.`);
+    }) };
+  }
+  if (!isBot(i) || S.offer) return null;
+  if (pend && pend.type === 'bandit') return { delay: BOT_PACE.move, run: () => act(() => { if (isBot(S.current) && S.pending && S.pending.type === 'bandit') place('bandit', { type: 'h', id: Bot.banditHex(S.current) }); }) };
+  if (pend && pend.type === 'steal') return { delay: BOT_PACE.move, run: () => act(() => { if (isBot(S.current) && S.pending && S.pending.type === 'steal') steal(Bot.victim(S.current, S.pending.victims)); }) };
+  if (pend && pend.type === 'roads') return { delay: BOT_PACE.move, run: () => act(() => {
+    if (!isBot(S.current) || !S.pending || S.pending.type !== 'roads') return;
+    const t = Bot.roadPlan(S.current) || validTargets('road')[0];
+    if (!t || !place('road', t)) S.pending = null;
+  }) };
+  if (pend) return null;
+  if (S.between) return { delay: BOT_PACE.move, run: () => act(() => botMain(true)) };
+  if (!S.rolled) {
+    if (Bot.beforeRoll(i)) return { delay: BOT_PACE.move, run: () => act(() => { if (isBot(S.current) && !S.rolled) botPlay(Bot.beforeRoll(S.current)); }) };
+    return { delay: BOT_PACE.roll, run: botRoll };
+  }
+  return { delay: BOT_PACE.move, run: () => act(() => botMain(false)) };
+}
+// one move of the bot whose turn it is, worked out on the latest state (inside act)
+function botMain(between) {
+  const i = S.current;
+  if (!isBot(i) || S.pending || S.phase !== 'play' || !S.rolled || !!S.between !== between) return;
+  ui.botMoves = (ui.botMoves || 0) + 1;
+  const m = ui.botMoves > 30 ? { type: 'end' } : Bot.mainMove(i, { between });   // never loop for ever
+  if (m.type === 'play') botPlay(m);
+  else if (m.type === 'build') { if (!place(m.kind, m.target)) endOrPass(); }
+  else if (m.type === 'dev') { if (!buyDev()) endOrPass(); }
+  else if (m.type === 'bank') { if (!bankTrade(m.give, m.get)) endOrPass(); }
+  else endOrPass();
+}
+function endOrPass() { ui.botMoves = 0; if (S.between) passBuild(); else endTurn(); }
+function botPlay(m) { if (m && !playDev(m.card, m.arg) && m.card !== 'knight') endOrPass(); }
+// a bot throws the dice: the same tumble on the table as for a person
+function botRoll() {
+  return new Promise(resolve => {
+    const d = [1 + rand(6), 1 + rand(6)];
+    ui.seenRoll = S.turn + ':' + (d[0] + d[1]);
+    ui.rolling = true; render();
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true;
+      ui.rolling = false;
+      act(() => { if (isBot(S.current) && S.phase === 'play' && !S.rolled && !S.pending) doRoll(d); })
+        .then(() => { flashRoll(d); rollPop(d); }).finally(resolve);
+    };
+    Board3D.roll(d, finish);
+    setTimeout(finish, 4500);
+  });
+}
+function botTick() {
+  if (ui.botTimer || ui.botBusy || !runsBots() || !botTask()) return;
+  ui.botTimer = setTimeout(() => {
+    ui.botTimer = 0;
+    const t = botTask();
+    if (!t || ui.botBusy) return;
+    ui.botBusy = true;
+    Promise.resolve().then(t.run).catch(() => {}).finally(() => { ui.botBusy = false; botTick(); });
+  }, botTask().delay);
+}
+// a person's turn just started on this screen: theirs is the hand shown while bots play
+function noteViewer() {
+  if (S && !isOnline() && S.phase !== 'over' && !isBot(S.current)) ui.viewer = S.current;
+  if (S && S.phase === 'play' && S.turn !== ui.botTurn) { ui.botTurn = S.turn; ui.botMoves = 0; }
+}
+
 // ================================================================ online rooms
 const ROOM_KEY = 'hexhold-room', NAME_KEY = 'hexhold-name';
 function myName() { return (ui.oname || '').trim().slice(0, 16); }
@@ -1000,8 +1361,8 @@ function leaveRoom(notice) {
     Net.update(o.code, r => {
       if (!r || r.status !== 'lobby') return;
       r.seats = r.seats.filter(s => s.id !== Net.myId);
-      if (!r.seats.length) return null;              // last one out: the room is removed
-      if (r.host === Net.myId) r.host = r.seats[0].id;
+      if (!r.seats.some(s => !s.bot)) return null;   // last person out: the room is removed
+      if (r.host === Net.myId) r.host = r.seats.find(s => !s.bot).id;
       return r;
     }).catch(() => {}).then(() => unwatch && unwatch());
     o.unwatch = null;
@@ -1011,6 +1372,15 @@ function leaveRoom(notice) {
   localSave = true; S = null;
   const u = new URL(location.href); u.searchParams.delete('room'); history.replaceState(null, '', u.toString());
   render();
+}
+
+// a change to the room in the lobby, by the host only
+function lobbyEdit(fn) {
+  return Net.update(ui.online.code, r => {
+    if (!r || r.status !== 'lobby' || r.host !== Net.myId) return;
+    fn(r);
+    return r;
+  }).then(res => res.room && adoptRoom(res.room));
 }
 
 function createRoom() {
@@ -1118,6 +1488,21 @@ Board3D.onClick = (x, y) => {
 };
 
 // ================================================================ input
+// Change game options: the menu's for a game on this PC, or the room's (host only) in an online lobby.
+function setOpts(patch) {
+  if (ui.online && ui.online.room && ui.online.room.status === 'lobby') {
+    Net.update(ui.online.code, r => {
+      if (!r || r.status !== 'lobby' || r.host !== Net.myId) return;
+      r.opts = { ...DEFAULT_OPTS, ...(r.opts || {}), ...patch };
+      return r;
+    }).then(res => res.room && adoptRoom(res.room));
+    render();
+    return;
+  }
+  Object.assign(ui.opts, patch);
+  try { localStorage.setItem(OPTS_KEY, JSON.stringify(ui.opts)); } catch (e) { /* storage unavailable */ }
+  render();
+}
 const ACTIONS = {
   rules: () => { ui.prevModal = ui.modal; ui.modal = 'rules'; render(); },
   menu: () => { ui.modal = 'menu'; render(); },
@@ -1142,28 +1527,33 @@ const ACTIONS = {
     r.seats.forEach((s, k) => { s.color = cols[k]; });
     return r;
   }).then(res => res.room && adoptRoom(res.room)),
-  setOpt: d => {
-    const v = d.v === 'true' ? true : d.v === 'false' ? false : d.v;
-    if (ui.online && ui.online.room && ui.online.room.status === 'lobby') {
-      Net.update(ui.online.code, r => {
-        if (!r || r.status !== 'lobby' || r.host !== Net.myId) return;
-        r.opts = { ...DEFAULT_OPTS, ...(r.opts || {}), [d.k]: v };
-        return r;
-      }).then(res => res.room && adoptRoom(res.room));
-      return;
-    }
-    ui.opts[d.k] = v;
-    try { localStorage.setItem(OPTS_KEY, JSON.stringify(ui.opts)); } catch (e) { /* storage unavailable */ }
+  setOpt: d => setOpts({ [d.k]: d.v === 'true' ? true : d.v === 'false' ? false : d.v }),
+  setMap: d => setOpts({ fair: d.v === 'fair', map: d.v === 'mine' ? 'mine' : 'random' }),
+  ...ED_ACTIONS,
+  ...COACH_ACTIONS,
+  toggleBot: d => {
+    const i = +d.i, order = ['', 'normal', 'easy'];
+    ui.bots[i] = order[(order.indexOf(ui.bots[i]) + 1) % order.length];
+    try { localStorage.setItem('hexhold-bots', JSON.stringify(ui.bots)); } catch (e) { /* storage unavailable */ }
     render();
   },
+  // the host fills empty seats in the lobby with computer players (their moves run on the host's device)
+  addBot: () => lobbyEdit(r => {
+    if (r.seats.length >= MAX_PLAYERS) return;
+    const used = r.seats.map(s => s.name);
+    r.seats.push({ id: 'bot-' + Math.random().toString(36).slice(2, 9), name: BOT_NAMES.find(n => !used.includes(n)) || 'Computer', bot: 'normal' });
+  }),
+  removeBot: d => lobbyEdit(r => { if (r.seats[+d.i] && r.seats[+d.i].bot) r.seats.splice(+d.i, 1); }),
+  botLevel: d => lobbyEdit(r => { const s = r.seats[+d.i]; if (s && s.bot) s.bot = s.bot === 'easy' ? 'normal' : 'easy'; }),
   weatherInfo: () => { if (S) toast(weatherText()); },
   start: () => {
     if (ui.online) leaveRoom();
     const names = [];
-    for (let i = 0; i < ui.count; i++) names.push(ui.names[i].trim() || `Player ${i + 1}`);
+    for (let i = 0; i < ui.count; i++) names.push(ui.names[i].trim() || (ui.bots[i] ? BOT_NAMES[i] : `Player ${i + 1}`));
     ui.modal = null; ui.selected = null; ui.discard = null; ui.drawer = null; ui.winnerClosed = false; ui.prevHand = null; ui.notice = '';
     Board3D.resetView();                           // before the new island is drawn, so its fly-over can play
-    newGame(names, ui.colors.slice(0, ui.count).map(c => COLORS[c]), ui.opts);
+    ui.viewer = null;
+    newGame(names, ui.colors.slice(0, ui.count).map(c => COLORS[c]), withMap(ui.opts, ui.count > 4), ui.bots.slice(0, ui.count));
   },
   continue: () => {
     if (ui.online) leaveRoom();
@@ -1187,7 +1577,7 @@ const ACTIONS = {
       if (!room || room.status !== 'lobby' || room.host !== Net.myId || room.seats.length < 2) return;
       const keep = S;
       quiet = true;
-      try { newGame(room.seats.map(s => s.name), seatColors(room.seats).map(c => COLORS[c]), room.opts); room.S = S; } finally { quiet = false; S = keep; }
+      try { newGame(room.seats.map(s => s.name), seatColors(room.seats).map(c => COLORS[c]), withMap({ ...DEFAULT_OPTS, ...(room.opts || {}) }, room.seats.length > 4), room.seats.map(s => s.bot || '')); room.S = S; } finally { quiet = false; S = keep; }
       room.status = 'playing';
       return room;
     }).then(res => res.room && adoptRoom(res.room));
@@ -1229,6 +1619,14 @@ const ACTIONS = {
   proposeTrade: () => {
     const m = ui.modal;
     if (!tradeValid(m.partner, m.give, m.get)) { m.note = `${S.players[m.partner].name} doesn't have those cards.`; render(); return; }
+    if (!isOnline() && S.players[m.partner].bot) {      // a computer answers at once
+      const q = S.players[m.partner];
+      if (Bot.acceptTrade(m.partner, S.current, m.give, m.get)) {
+        ui.modal = null;
+        act(() => playerTrade(m.partner, m.give, m.get)).then(() => toast(`${esc(q.name)} accepts your offer.`));
+      } else { m.note = `${q.name} declines. Try offering more, or asking for less.`; act(() => log(`${q.name} declined ${cur().name}'s offer.`)); }
+      return;
+    }
     if (!isOnline()) { m.confirming = true; m.note = ''; render(); return; }
     ui.modal = null;                               // online: the offer goes to the partner's device
     act(() => {
@@ -1288,6 +1686,7 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (ui.drag) { endDrag(); return; }
+    if (ui.modal === 'mapEdit') { ACTIONS.edClose(); return; }
     if (ui.modal && (S || ui.online) && !(ui.modal.confirming)) { ACTIONS.closeModal(); return; }
     if (ui.drawer) { ACTIONS.closeDrawer(); return; }
     if (ui.selected !== null) ACTIONS.closeTile();

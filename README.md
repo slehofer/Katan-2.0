@@ -8,20 +8,27 @@ The island is a real 3D model on a wooden table: raised tiles with forests, hill
 
 **Play in your browser:** https://slehofer.github.io/Katan-2.0/
 
+**New to the game?** Press **🎓 Learn to play** in the menu: a guided first game against one easy computer player, with a coach card that says what to do at every step. In other games, short 💡 tips show the first time something comes up (switch them off in the menu).
+
 ## Options
 
 When starting a game (in the menu, or in the room lobby for the host of an online game) you choose:
 
-- **Players and colours:** 2 to 6 players. Click a player's colour dot to pick another colour. **5–6 players** play on the big island: 30 tiles (two Deserts), 11 harbours, 34 development cards and 24 of each resource in the bank.
-- **Map:** *Random*, or *Fair*: tiles of the same kind never touch, no corner gets more than 12 dots, and every resource gets a fair share of the good numbers. On both, the red 6 and 8 never touch, and neither do equal numbers.
+- **Players and colours:** 2 to 6 players. Click a player's colour dot to pick another colour. Click **👤 Person** next to a name to make that seat a **🤖 computer player** (*Normal*, or *Easy* for beginners); you can play alone against computers. **5–6 players** play on the big island: 30 tiles (two Deserts), 11 harbours, 34 development cards and 24 of each resource in the bank.
+- **Map:** *Random*, *Fair* or *My island*. *Fair*: tiles of the same kind never touch, no corner gets more than 12 dots, and every resource gets a fair share of the good numbers. On both, the red 6 and 8 never touch, and neither do equal numbers. *My island* plays on an island you made in the **✏️ map editor**.
+- **Build between turns** (5–6 players, on by default): after each turn, the other players in order may build and buy development cards (no trading, no cards played). A win counts at the start of your own turn.
 - **Weather:** *Off*, *Looks only* or *Affects play*. The season changes every 3 rounds (spring, summer, autumn, winter), and every round brings new weather: clear, rain, fog, storm or snow, with rain sounds, wind and thunder. With *Affects play*: spring gives +1 Wool per building on Pastures, autumn +1 Grain per building on Fields, winter freezes the Fields (no Grain), fog stops the Bandit from stealing, and a storm closes the harbours (all bank trades 4:1). The season and weather show at the top left; click them for details.
 - **Island:** Green isle, Tropical (palms, turquoise sea, no snow), Northern (pine forests, grey shores) or Volcanic (black sand, a smoking volcano).
 
 ## Online play
 
-In the menu, enter your name and press **Create a room**. Send the link (or the 5-letter code) to your friends; they enter their name and press **Join**. When everyone is in, the host presses **Start game**. Each device shows only its own hand, and you can only act on your own turn. Trade offers go to the other player's device, and after a 7 everyone with too many cards returns them at the same time. Closing or reloading the page is fine: open the link again and you get your seat back.
+In the menu, enter your name and press **Create a room**. Send the link (or the 5-letter code) to your friends; they enter their name and press **Join**. When everyone is in, the host presses **Start game**. Each device shows only its own hand, and you can only act on your own turn. Trade offers go to the other player's device, and after a 7 everyone with too many cards returns them at the same time. Closing or reloading the page is fine: open the link again and you get your seat back. The host can fill empty seats with **🤖 computer players** (*Add computer* in the lobby); the host's device plays their moves, so keep it open.
 
 Online play runs on a free [Firebase](https://firebase.google.com) Realtime Database. Its settings go in `config.js`; without them the game only offers play on one PC. For testing without Firebase, open the page with `?net=local`: then every tab of the same browser is a separate player.
+
+## Map editor
+
+In the menu, press **✏️ Edit** next to *Map*. Pick the normal (19 tiles) or big island (30 tiles), choose a terrain or a number on the right and click tiles on the map. **🎲 Random island** starts over, **🔀 Shuffle numbers** keeps the tiles and places the numbers again with the red ones apart. Warnings show red numbers that touch, equal numbers side by side and a resource nobody can produce; every land tile needs a number before you can save. One island of each size is kept in your browser, and *My island* uses it (online too, when you host). Without a Desert, the Bandit starts on the tile that produces least.
 
 ## Play locally
 
@@ -64,9 +71,10 @@ The game saves itself in the browser, so you can close it and pick up again with
 
 - `index.html`: page layout
 - `style.css`: styling
-- `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state
+- `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state, building between turns and custom islands
+- `bot.js`: the computer players: where to settle, what to build next, when to trade, where to put the Bandit
 - `board3d.js`: the 3D table, island and pieces (three.js), and the dice: a small physics simulation throws them across the table, and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start; island themes, seasonal colours and snow, rain, snowfall, fog and storms with lightning
-- `ui.js`: screen layout (player strip, left panel, bottom bar, points counter, side drawer, tile card), dialogs, drag and drop, input and online rooms
+- `ui.js`: screen layout (player strip, left panel, bottom bar, points counter, side drawer, tile card), dialogs, drag and drop, input and online rooms, running the computer players, the map editor, the tutorial coach and tips
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
 - `music.js`: the background music and the soft sound effects, played live by the browser (no sound files), plus rain, wind and thunder for the weather; 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes

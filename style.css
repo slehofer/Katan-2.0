@@ -372,7 +372,7 @@ body.drawerOpen #viewBtns { right: 362px; }
 .playerInputs .row input { flex: 1; }
 
 /* ---------- menu and online rooms ---------- */
-.menuCols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.menuCols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 10px; }
 .menuCols .box { display: flex; flex-direction: column; gap: 2px; }
 .menuCols .box h4 { font-size: 12px; }
 .notice { background: rgba(224, 151, 58, .14); border: 1px solid rgba(224, 151, 58, .5); border-radius: 9px; padding: 8px 11px; color: #f4dcb5 !important; }
@@ -500,7 +500,8 @@ body.drawerOpen #viewBtns { right: 362px; }
   .scBig .of { font-size: 14px; }
   .scBar i { height: 5px; }
   .chip .badge { display: none; }   /* already counted in the points */
-  .menuCols { grid-template-columns: 1fr; }
+  .menuCols { grid-template-columns: minmax(0, 1fr); }
+  .playerInputs .botBtn { min-width: 0; padding: 5px 7px; }
   .seats { grid-template-columns: 1fr; }
   .brand { display: flex !important; }
   .brand > :not(.net):not(.wx) { display: none; }
@@ -553,3 +554,65 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
 .chips.many .chip { padding-left: 8px; padding-right: 8px; gap: 5px; }
 .chips.many .chip .mini { display: none; }
 .chips.many .chip:not(.active) .nm { max-width: 70px; }
+
+/* ---------- Phase 5: computer players ---------- */
+.botBtn { min-width: 98px; white-space: nowrap; }
+.botBtn.on { background: rgba(90, 130, 200, .3); border-color: rgba(140, 180, 255, .55); }
+.seat.bot { border-style: solid; border-color: rgba(140, 180, 255, .35); }
+.seat .botCtl { margin-left: auto; display: flex; gap: 4px; }
+.playerInputs .row { flex-wrap: nowrap; margin: 6px 0; }
+.playerInputs .row input { min-width: 0; }
+.botBtn { min-width: 92px; padding: 5px 8px; }
+
+/* ---------------------------------------------------------------- map editor */
+.modal.wide.editor { width: min(980px, 96vw); }
+.edTop { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.edBody { display: flex; gap: 16px; align-items: flex-start; margin: 10px 0; }
+.edMap { flex: 1 1 60%; min-width: 0; max-height: 62vh; background: radial-gradient(circle, #2a6f8a 0%, #17465c 75%); border-radius: 14px; padding: 6px; }
+.edHex { cursor: pointer; }
+.edHex polygon { stroke: rgba(30, 20, 10, .55); stroke-width: .04; transition: filter .12s; }
+.edHex:hover polygon { filter: brightness(1.18); stroke: #fff3d0; stroke-width: .07; }
+.edIc { font-size: .42px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.edTok { fill: #f3e6c8; stroke: #6b4a22; stroke-width: .03; pointer-events: none; }
+.edTok.none { fill: rgba(255, 255, 255, .25); stroke-dasharray: .08 .06; }
+.edNum { font: 700 .38px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; fill: #2b1c0c; pointer-events: none; }
+.edNum.red { fill: #c0281c; }
+.edNum.none { fill: #fff; opacity: .8; }
+.edSide { flex: 0 0 300px; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.edPal { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.edPal.nums { grid-template-columns: repeat(6, 1fr); }
+.edBrush { border-left: 6px solid var(--tc, transparent); text-align: left; }
+.edPal.nums .edBrush { text-align: center; display: flex; flex-direction: column; align-items: center; padding: 3px 0; line-height: 1.05; }
+.edPal.nums .edBrush small { font-size: 8px; letter-spacing: -1px; opacity: .8; }
+.edBrush b.red { color: #ff6a5a; }
+.edBrush.primary b.red { color: #a3170c; }
+.edWarn { font-size: 13px; line-height: 1.45; min-height: 40px; }
+.edWarn .err { color: #ff8a7a; }
+.edWarn .ok { color: #9fe39a; }
+@media (max-width: 760px) {
+  .edBody { flex-direction: column; }
+  .edMap { width: 100%; max-height: 46vh; }
+  .edSide { flex: none; width: 100%; }
+}
+
+/* ---------------------------------------------------------------- tutorial coach and tips */
+.learnRow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(224, 151, 58, .12); border: 1px solid rgba(224, 151, 58, .4); }
+.learnRow > button { font-size: 16px; padding: 9px 16px; }
+.learnRow .hint { flex: 1; min-width: 160px; margin: 0; }
+.tipsSeg { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#coach { position: fixed; z-index: 7; left: calc(var(--left-w, 0px) + 12px); bottom: calc(var(--dock-h) + 22px); width: min(360px, calc(100vw - 24px)); }
+#coach .coachCard { background: rgba(24, 16, 8, .95); border: 2px solid var(--accent); border-radius: 14px; padding: 11px 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); animation: pop .3s ease-out; text-align: left; }
+#coach .coachCard.tip { border-width: 1px; }
+#coach .coachHead { display: flex; align-items: center; gap: 6px; font-size: 16px; margin-bottom: 6px; color: #ffd9a0; }
+#coach .coachHead b { flex: 1; }
+#coach .coachBody { font-size: 14px; line-height: 1.45; }
+#coach .coachFoot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 9px; font-size: 12.5px; color: var(--muted); }
+#coach .coachFoot span { flex: 1; }
+#coach .coachOpen { box-shadow: 0 6px 16px rgba(0, 0, 0, .45); }
+@media (max-width: 860px) {
+  #coach { left: 8px; right: 8px; width: auto; bottom: auto; top: calc(var(--top-h) + 58px); }
+  #coach .coachBody { font-size: 12.5px; line-height: 1.38; max-height: 6.9em; overflow-y: auto; }
+  #coach .coachHead { font-size: 14px; margin-bottom: 3px; }
+  #coach .coachFoot { margin-top: 5px; }
+  #coach .coachCard { padding: 9px 11px; }
+}

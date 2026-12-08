@@ -59,7 +59,9 @@ const THEMES = {
   northern: { name: 'Northern' },
   volcanic: { name: 'Volcanic' },
 };
-const DEFAULT_OPTS = { fair: false, weather: 'look', theme: 'classic' };   // weather: off | look | play
+// weather: off | look | play. between: with 5–6 players, everyone may build after each turn.
+// map: 'random' or 'mine' (the island made in the map editor, carried in mapData)
+const DEFAULT_OPTS = { fair: false, weather: 'look', theme: 'classic', between: true, map: 'random' };
 const COSTS = {
   road:    { timber: 1, brick: 1 },
   village: { timber: 1, brick: 1, wool: 1, grain: 1 },
@@ -155,13 +157,18 @@ const otherEnd = (e, v) => (GEO.edges[e].a === v ? GEO.edges[e].b : GEO.edges[e]
 // Always: a red 6 or 8 never touches another, and equal numbers don't touch.
 // A fair map also spreads things out: no two tiles of one kind side by side, no corner richer than
 // 12 dots, and every resource gets a share of the dots that matches how many tiles it has.
-function genMap(fair) {
+// fixed: a terrain list to keep (the map editor's "Shuffle numbers"): only the numbers are placed.
+function genMap(fair, fixed) {
   const H = GEO.hexes, pairs = [];
   H.forEach(h => h.nbrs.forEach(n => { if (n > h.id) pairs.push([h.id, n]); }));
   const corners = GEO.verts.filter(v => v.hexes.length === 3).map(v => v.hexes);
   const bag = [];
   for (const [t, n] of Object.entries(GEO.big ? BIG.terrain : TERRAIN_BAG)) for (let i = 0; i < n; i++) bag.push(t);
-  const numbers = GEO.big ? BIG.numbers : NUMBER_BAG;
+  let numbers = GEO.big ? BIG.numbers : NUMBER_BAG;
+  if (fixed) {                 // as many numbers as there are land tiles, from the usual set
+    const L = fixed.filter(t => t !== 'desert').length, base = numbers;
+    numbers = Array.from({ length: L }, (_, k) => base[k % base.length]);
+  }
   const red = n => n === 6 || n === 8;
   const avgPips = numbers.reduce((s, n) => s + pips(n), 0) / numbers.length;
 
@@ -179,8 +186,8 @@ function genMap(fair) {
   }
   const terrainCost = t => pairs.reduce((s, [a, b]) => s + (t[a] === t[b] ? 1 : 0), 0);
   for (let tries = 0; ; tries++) {
-    const terrain = shuffle(bag.slice());
-    if (fair) settle(terrain, terrainCost, 4000);
+    const terrain = fixed ? fixed.slice() : shuffle(bag.slice());
+    if (fair && !fixed) settle(terrain, terrainCost, 4000);
     const land = H.filter(h => terrain[h.id] !== 'desert').map(h => h.id);
     const nums = shuffle(numbers.slice());
     const numAt = arr => { const m = new Array(H.length).fill(0); land.forEach((id, k) => { m[id] = arr[k]; }); return m; };
@@ -336,13 +343,20 @@ const sameTarget = (a, b) => !!a && !!b && a.type === b.type && a.id === b.id;
 
 // ================================================================ new game
 // names: one per player. colors: their colours (default: seat order). o: options (see DEFAULT_OPTS).
+// bots: per player '' for a person, or a computer level ('normal', 'easy'; see bot.js).
 // More than 4 players play on the big island.
-function newGame(names, colors, o) {
+function newGame(names, colors, o, bots) {
   const big = names.length > 4;
   useBoard(big);
   o = { ...DEFAULT_OPTS, ...(o || {}) };
-  const tiles = genMap(o.fair);
-  const desert = tiles.findIndex(t => t.terrain === 'desert');
+  const { mapData, ...keep } = o;            // a custom island is used here, not stored in the options
+  o = keep;
+  const custom = o.map === 'mine' && mapOK(mapData, big);
+  const tiles = custom ? mapData.map(t => ({ terrain: t.terrain, num: t.terrain === 'desert' ? 0 : t.num })) : genMap(o.fair);
+  if (!custom) o.map = 'random';
+  // the Bandit starts on a Desert, or on the tile that produces least if there is none
+  let desert = tiles.findIndex(t => t.terrain === 'desert');
+  if (desert < 0) desert = tiles.reduce((b, t, k) => (pips(t.num) < pips(tiles[b].num) ? k : b), 0);
   const deck = [];
   for (const [t, d] of Object.entries(DEV)) for (let k = 0; k < d.count + (big ? BIG.extraDev[t] || 0 : 0); k++) deck.push(t);
   const bank = big ? BIG.bank : BANK_START;
@@ -352,6 +366,7 @@ function newGame(names, colors, o) {
       name, color: (colors && colors[i]) || COLORS[i], res: emptyRes(),
       supply: { road: PIECES.road.supply, village: PIECES.village.supply, town: PIECES.town.supply },
       dev: [], knights: 0,
+      ...(bots && bots[i] ? { bot: bots[i] } : {}),     // (no undefined values: the online database refuses them)
     })),
     tiles, harbors: genHarbors(), bandit: desert,
     buildings: {}, roads: {},
@@ -367,6 +382,11 @@ function newGame(names, colors, o) {
   if (big) log('Five or six players: the big island, with more tiles, harbours and cards.');
   log('A new island rises from the sea. In turn, each player places a Village on a corner and a Road beside it — then a second pair in reverse order.');
   changed();
+}
+// Is this a playable island of the right size? Every land tile needs a number from 2 to 12 (not 7).
+function mapOK(m, big) {
+  return Array.isArray(m) && m.length === (big ? 30 : 19) && m.every(t => t && TERRAIN[t.terrain]
+    && (t.terrain === 'desert' || (Number.isInteger(t.num) && t.num >= 2 && t.num <= 12 && t.num !== 7)));
 }
 function setupOrder() { const n = S.players.length, f = [...Array(n).keys()]; return f.concat(f.slice().reverse()); }
 
@@ -531,8 +551,48 @@ function steal(j, auto) {
   return got;
 }
 
+// ---------------------------------------------------------------- building between turns
+// With 5–6 players a turn comes round slowly, so after each turn the other players, in order,
+// may build and buy development cards (no trading, no cards played, no dice). A player only
+// gets a go if they can afford something; a win counts at the start of their own turn.
+const canBuildNow = () => PIECE_ORDER.some(k => pieceState(k).ok) || canBuyDev();
+function canBuildBetween(j) {
+  const was = S.current;
+  S.current = j;
+  try { return canBuildNow(); } finally { S.current = was; }
+}
+function startBetween() {
+  const n = S.players.length, from = S.current;
+  const queue = [];
+  for (let k = 1; k < n; k++) queue.push((from + k) % n);
+  S.between = { from, queue };
+  S.rolled = true; S.devPlayed = true; S.offer = null;
+  return nextBuilder();
+}
+// hand the build phase to the next queued player who can afford something; false when none is left
+function nextBuilder() {
+  const b = S.between;
+  while (b.queue.length && !canBuildBetween(b.queue[0])) b.queue.shift();
+  if (!b.queue.length) { S.between = null; S.current = b.from; return false; }
+  S.current = b.queue[0];
+  log(`🔨 Between turns: ${cur().name} may build.`);
+  return true;
+}
+// the player building between turns is done
+function passBuild() {
+  if (!S.between || S.pending || S.phase !== 'play') return;
+  S.between.queue.shift();
+  if (!nextBuilder()) nextTurn();
+  else changed();
+}
+
 function endTurn() {
+  if (S.between) { passBuild(); return; }
   if (!S.rolled || S.pending || S.phase !== 'play') return;
+  if (S.big && opts().between && S.phase === 'play' && startBetween()) { changed(); return; }
+  nextTurn();
+}
+function nextTurn() {
   S.current = (S.current + 1) % S.players.length;
   S.turn++;
   if (S.current === 0) { S.round++; newRound(); }
@@ -542,7 +602,7 @@ function endTurn() {
 }
 
 function checkWin() {
-  if (S.phase !== 'play') return;
+  if (S.phase !== 'play' || S.between) return;      // building between turns: the win counts on their own turn
   const i = S.current;
   if (totalVP(i) >= WIN_VP) {
     S.phase = 'over'; S.winner = i; S.pending = null;
@@ -612,6 +672,7 @@ function devBlock(card) {
   if (card.type === 'vp') return 'Counts automatically';
   if (S.phase !== 'play' || S.awaitingHandoff) return 'Not now';
   if (S.pending) return 'Finish the current step first';
+  if (S.between) return 'Not between turns';
   if (S.devPlayed) return 'One card per turn';
   if (card.turn === S.turn) return 'Bought this turn';
   if (card.type === 'roads' && (cur().supply.road <= 0 || !GEO.edges.some(e => roadOK(e.id, S.current)))) return 'No room for a road';
@@ -650,7 +711,7 @@ function playDev(type, arg) {
 // ================================================================ trading
 function bankTrade(give, get) {
   const p = cur(), rate = rateFor(S.current, give);
-  if (!S.rolled || S.pending || give === get || p.res[give] < rate || S.bank[get] < 1) return false;
+  if (!S.rolled || S.pending || S.between || give === get || p.res[give] < rate || S.bank[get] < 1) return false;
   p.res[give] -= rate; S.bank[give] += rate;
   p.res[get]++; S.bank[get]--;
   log(`${p.name} traded ${rate} ${RES_INFO[give].icon} with the bank for 1 ${RES_INFO[get].icon}.`);
@@ -659,7 +720,7 @@ function bankTrade(give, get) {
 }
 function tradeValid(j, give, get) {
   const p = cur(), q = S.players[j];
-  if (!S.rolled || S.pending || j === S.current) return false;
+  if (!S.rolled || S.pending || S.between || j === S.current) return false;
   if (!sumRes(give) || !sumRes(get)) return false;                  // no gifts
   if (RES.some(r => give[r] && get[r])) return false;               // no swapping like for like
   return RES.every(r => p.res[r] >= (give[r] || 0) && q.res[r] >= (get[r] || 0));
