@@ -231,10 +231,7 @@ const Board3D = (() => {
     scene.add(rim);
 
     // the wooden table
-    const table = mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshStandardMaterial({ map: woodTexture('#7b4b28', 1024, 5, 5), roughness: 0.62 }), 0, -0.32, 0, false);
-    table.material.map.repeat.set(11, 11);
-    table.rotation.x = -Math.PI / 2;
-    scene.add(table);
+    buildTable();
 
     buildTray();
     islandGroup = new THREE.Group(); pieceGroup = new THREE.Group(); markGroup = new THREE.Group(); fxGroup = new THREE.Group();
@@ -246,6 +243,51 @@ const Board3D = (() => {
     api.ok = true;
     requestAnimationFrame(loop);
     return true;
+  }
+
+  // The table: varnished planks with coffee rings, candle wax and scratches round the board, from
+  // textures.js (made in Blender by tools/table.py). Without it, planks drawn on a canvas.
+  const TABLE_SIZE = 90;            // TABLE_Y (the table top) is set with the dice below
+  let stainSheet = null, frameWood = null;
+  function buildTable() {
+    const T = typeof TABLE_TEXTURES !== 'undefined' && TABLE_TEXTURES;
+    const plane = (size, material) => {
+      const m = mesh(new THREE.PlaneGeometry(size, size), material, 0, TABLE_Y, 0, false);
+      m.rotation.x = -Math.PI / 2;
+      scene.add(m);
+      return m;
+    };
+    if (!T) {
+      const table = plane(TABLE_SIZE, new THREE.MeshStandardMaterial({ map: woodTexture('#7b4b28', 1024, 5, 5), roughness: 0.62 }));
+      table.material.map.repeat.set(11, 11);
+      return;
+    }
+    const loader = new THREE.TextureLoader(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const tex = (src, colour, repeat) => {
+      const t = loader.load(src);
+      if (colour) t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = aniso;
+      if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); }
+      return t;
+    };
+    const rep = TABLE_SIZE / T.woodUnits;
+    plane(TABLE_SIZE, new THREE.MeshStandardMaterial({
+      map: tex(T.wood, true, rep), normalMap: tex(T.woodNormal, false, rep), roughnessMap: tex(T.woodRough, false, rep),
+      roughness: 1, normalScale: new THREE.Vector2(0.6, 0.6),
+    }));
+    // the same planks, stained dark and polished, for the board's frame (its pieces carry their own uv)
+    frameWood = new THREE.MeshStandardMaterial({
+      map: tex(T.wood, true, 1), normalMap: tex(T.woodNormal, false, 1), roughnessMap: tex(T.woodRough, false, 1),
+      color: '#a8988c', roughness: 0.75, normalScale: new THREE.Vector2(0.5, 0.5),
+    });
+    // the marks of many evenings of play, on a see-through sheet just above the planks
+    const stains = plane(T.stainUnits, new THREE.MeshStandardMaterial({
+      map: tex(T.stains, true), transparent: true, depthWrite: false, roughness: 0.75,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+    }));
+    stains.renderOrder = -1;
+    stains.scale.set(boardScale, boardScale, 1);
+    stainSheet = stains;
   }
 
   // the hexagonal board: wooden base, raised rim and the sea
@@ -272,16 +314,55 @@ const Board3D = (() => {
       g.lineWidth = 1 + rng() * 1.5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y - 3, x + w, y); g.stroke();
     }
   }
+  // The frame as a joiner would make it: six boards mitred at the corners, each with its grain
+  // running along its length, on a plinth whose grain runs round the sides. Each board takes a
+  // stretch of one plank in the texture that has no seam or butt joint in it.
+  function buildFrame() {
+    const T = TABLE_TEXTURES, W = T.woodUnits, N = T.joints.length;
+    const RO = FRAME_OUT - 0.04, RI = FRAME_IN, GAP = 0.006, H = 0.2, B = 0.04;
+    const plankV = p => W * (1 - (p + 0.5) / N);                  // centre of plank p across the texture, in units
+    const clearU = (p, len) => T.joints[p] * W + 0.4 + len / 2;   // a stretch starting just after the joint
+    for (let i = 0; i < 6; i++) {
+      const a0 = i * Math.PI / 3, a1 = a0 + Math.PI / 3, m = a0 + Math.PI / 6;
+      const t = [-Math.sin(m), Math.cos(m)], n = [Math.cos(m), Math.sin(m)];
+      const pt = (R, a, along) => [R * Math.cos(a) + t[0] * along, R * Math.sin(a) + t[1] * along];
+      // pulled in a hair at each mitre so the joint shows as a fine dark line
+      const pts = [pt(RO, a0, GAP), pt(RO, a1, -GAP), pt(RI, a1, -GAP), pt(RI, a0, GAP)];
+      const s = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+      const g = new THREE.ExtrudeGeometry(s, { depth: H, bevelEnabled: true, bevelThickness: B, bevelSize: B, bevelSegments: 3 });
+      const p = (i * 3 + 1) % N, u0 = clearU(p, RO + 0.2), v0 = plankV(p), rmid = (RO + RI) / 2 * Math.cos(Math.PI / 6);
+      const pos = g.attributes.position, uv = g.attributes.uv;
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
+        const along = x * t[0] + y * t[1], across = x * n[0] + y * n[1] - rmid;
+        uv.setXY(k, (u0 + along) / W, (v0 + across + (z - H / 2) * 0.8) / W);
+      }
+      g.rotateX(-Math.PI / 2);
+      trayGroup.add(mesh(g, frameWood));
+    }
+    // the plinth under the boards
+    const base = new THREE.CylinderGeometry(FRAME_OUT, FRAME_OUT + 0.05, 0.32, 6, 1, false, Math.PI / 2);
+    const uv = base.attributes.uv, pos = base.attributes.position, round = 2 * Math.PI * FRAME_OUT;
+    const p = 2, u0 = T.joints[p] * W + 0.4, v0 = plankV(p);
+    for (let k = 0; k < uv.count; k++) {
+      if (Math.abs(base.attributes.normal.getY(k)) > 0.9) continue;  // the caps sit hidden under the frame and on the table
+      uv.setXY(k, (u0 + uv.getX(k) * round * 0.25) / W, (v0 + pos.getY(k) * 1.5) / W);
+    }
+    trayGroup.add(mesh(base, frameWood, 0, -0.16, 0));
+  }
   function buildTray() {
     trayGroup = new THREE.Group();          // frame, sea and cloud shadows: scaled up for the big island
     scene.add(trayGroup);
-    const walnut = new THREE.MeshStandardMaterial({ map: woodTexture('#4a2c17', 512, 4, 9), roughness: 0.5 });
-    const base = mesh(new THREE.CylinderGeometry(FRAME_OUT, FRAME_OUT + 0.05, 0.32, 6, 1, false, Math.PI / 2), walnut, 0, -0.16, 0);
-    trayGroup.add(base);
-    const rimGeo = new THREE.ExtrudeGeometry(hexShape(FRAME_OUT - 0.04, true, FRAME_IN), { depth: 0.2, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 3 });
-    rimGeo.rotateX(-Math.PI / 2);
-    const rim = mesh(rimGeo, walnut, 0, 0, 0);
-    trayGroup.add(rim);
+    if (frameWood) buildFrame();
+    else {
+      const walnut = new THREE.MeshStandardMaterial({ map: woodTexture('#4a2c17', 512, 4, 9), roughness: 0.5 });
+      const base = mesh(new THREE.CylinderGeometry(FRAME_OUT, FRAME_OUT + 0.05, 0.32, 6, 1, false, Math.PI / 2), walnut, 0, -0.16, 0);
+      trayGroup.add(base);
+      const rimGeo = new THREE.ExtrudeGeometry(hexShape(FRAME_OUT - 0.04, true, FRAME_IN), { depth: 0.2, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 3 });
+      rimGeo.rotateX(-Math.PI / 2);
+      const rim = mesh(rimGeo, walnut, 0, 0, 0);
+      trayGroup.add(rim);
+    }
     waterTex = canvasTex(512, (g, s) => paintWater(g, s, THEME_LOOK.classic.water), 3);
     waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.22, metalness: 0.15 });
     const water = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), waterMat);
@@ -363,6 +444,7 @@ const Board3D = (() => {
     boardScale = k;
     diceShown = '';                              // the dice move out with the bigger frame
     trayGroup.scale.set(k, 1, k);
+    if (stainSheet) stainSheet.scale.set(k, k, 1);  // the marks stay just outside the bigger frame
     const c = sunLight.shadow.camera, r = 12 * k;
     Object.assign(c, { left: -r, right: r, top: r, bottom: -r });
     c.updateProjectionMatrix();
