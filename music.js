@@ -1,7 +1,8 @@
 'use strict';
 // Hexhold — background music and sound effects, played live by the browser: no sound files.
-// Two pieces in an adventurous medieval style take turns, round and round: a flute melody over a
-// lute, a soft drone and a frame drum, with a touch of hall reverb.
+// Two pieces in an adventurous medieval style take turns, round and round: a recorder melody with
+// little grace notes over a plucked lute (a modelled string, not an oscillator), a hurdy-gurdy
+// drone and a frame drum with jingles, played a little unevenly, as people do, in a stone hall.
 // Browsers only allow sound once the player has clicked or pressed a key on the page, so the
 // music starts with the first touch. The on/off choice and the volume are remembered.
 
@@ -15,8 +16,8 @@ const Music = (() => {
   // Melodies are written as note/length, lengths in eighth notes; r is a rest, | marks a bar.
   const PIECES = [
     { // "Island Expeditions": D dorian, a steady walking 4/4
-      step: 60 / 104 / 2, bar: 8, tonic: 'Dm', drone: ['D2', 'A2'], end: 'D5',
-      arp: [0, 1, 2, 1, 3, 1, 2, 1], drum: [1, 0, 0, .45, 0, 0, .7, 0],
+      step: 60 / 104 / 2, bar: 8, tonic: 'Dm', drone: ['D2', 'A2'], end: 'D5', mode: [2, 4, 5, 7, 9, 11, 0],
+      arp: [0, 1, 2, 1, 3, 1, 2, 1], drum: [1, 0, 0, .45, 0, 0, .7, 0], jingle: [0, 0, .6, 0, 0, 0, .6, .25],
       sec: {
         A: { chords: 'Dm C Dm G Dm C Am Dm', mel: `
           D5/2 E5/1 F5/1 A5/3 G5/1 | G5/2 F5/1 E5/1 C5/4 | D5/2 E5/1 F5/1 G5/2 A5/2 | B5/3 A5/1 G5/4 |
@@ -26,16 +27,16 @@ const Music = (() => {
           F5/2 A5/2 C6/3 A5/1 | G5/2 E5/1 G5/1 C6/4 | B5/2 A5/2 G5/2 E5/2 | D5/6 r/2` },
       },
     },
-    { // "Seaward": A minor, a lilting 6/8 jig
-      step: 60 / 72 / 3, bar: 6, tonic: 'Am', drone: ['A2', 'E3'], end: 'A5',
-      arp: [0, 1, 2, 3, 2, 1], drum: [1, 0, .35, .7, 0, .35],
+    { // "Seaward": A aeolian, a lilting 6/8 jig (no raised G#: the old modes cadence on G to A)
+      step: 60 / 72 / 3, bar: 6, tonic: 'Am', drone: ['A2', 'E3'], end: 'A5', mode: [9, 11, 0, 2, 4, 5, 7],
+      arp: [0, 1, 2, 3, 2, 1], drum: [1, 0, .35, .7, 0, .35], jingle: [0, 0, 0, .55, 0, .2],
       sec: {
-        A: { chords: 'Am G F E Am G Em Am', mel: `
-          E5/2 A5/1 C6/2 B5/1 | A5/1 G5/1 B5/1 D6/2 B5/1 | C6/2 A5/1 F5/2 A5/1 | G#5/3 B5/2 E5/1 |
+        A: { chords: 'Am G F Em Am G Em Am', mel: `
+          E5/2 A5/1 C6/2 B5/1 | A5/1 G5/1 B5/1 D6/2 B5/1 | C6/2 A5/1 F5/2 A5/1 | G5/3 B5/2 E5/1 |
           A5/2 C6/1 E6/2 C6/1 | D6/2 B5/1 G5/2 B5/1 | C6/1 B5/1 A5/1 G5/2 E5/1 | A5/5 r/1` },
-        B: { chords: 'F C G Am F Em E Am', mel: `
+        B: { chords: 'F C G Am F Em G Am', mel: `
           F5/1 A5/1 C6/1 F6/2 E6/1 | E6/2 C6/1 G5/2 C6/1 | D6/2 B5/1 G5/2 D5/1 | E5/1 A5/1 C6/1 E6/3 |
-          F6/2 E6/1 D6/2 C6/1 | B5/2 G5/1 E5/2 G5/1 | G#5/2 B5/1 E6/2 D6/1 | C6/1 B5/1 G#5/1 A5/3` },
+          F6/2 E6/1 D6/2 C6/1 | B5/2 G5/1 E5/2 G5/1 | G5/2 B5/1 D6/2 B5/1 | C6/1 B5/1 G5/1 A5/3` },
       },
     },
   ];
@@ -55,7 +56,18 @@ const Music = (() => {
 
   // turn a piece into a list of notes: {t: start in eighths, inst, m: midi note, d: length, v: loudness}
   function build(p) {
-    const ev = [], add = (t, inst, m, d, v) => ev.push({ t, inst, m, d, v });
+    // players are never exactly on the grid: a few milliseconds early or late, a little louder or softer
+    const loose = { lute: .035, bass: .02, flute: .025, drum: .02, jingle: .04 };
+    const ev = [], add = (t, inst, m, d, v) => ev.push({
+      t: Math.max(0, t + (Math.random() - .5) * (loose[inst] || 0)), inst, m, d, v: v * (.88 + Math.random() * .2),
+    });
+    const upper = m => { let u = m + 1; while (!p.mode.includes(u % 12)) u++; return u; };
+    // a long melody note now and then starts with a quick turn to the note above (a mordent)
+    const tune = (t, m, d, v) => {
+      if (d >= 3 && Math.random() < .35) {
+        add(t, 'flute', m, .25, v * .9); add(t + .25, 'flute', upper(m), .25, v * .8); add(t + .5, 'flute', m, d - .5, v);
+      } else add(t, 'flute', m, d, v);
+    };
     let bar = 0;
     for (const f of FORM) {
       const sec = f.s === 'intro' ? { chords: [p.tonic, p.tonic] } : f.s === 'end' ? { chords: [p.tonic] } : p.sec[f.s];
@@ -76,11 +88,14 @@ const Music = (() => {
         add(t0, 'bass', base, p.bar / 2, .9);
         add(t0 + p.bar / 2, 'bass', base + (p.bar === 8 ? 7 : 0), p.bar / 2, .7);
         p.arp.forEach((k, j) => add(t0 + j, 'lute', tones[k], 2, j === 0 ? .9 : .55 + .1 * (j % 2)));
-        if (f.drums) p.drum.forEach((v, j) => v && add(t0 + j, 'drum', 0, 1, v));
+        if (f.drums) {
+          p.drum.forEach((v, j) => v && add(t0 + j, 'drum', v >= .9 ? 1 : 0, 1, v));   // 1: the deep stroke, 0: a light tap
+          p.jingle.forEach((v, j) => v && add(t0 + j, 'jingle', 0, 1, v));
+        }
       });
       if (sec.mel) {
         let t = bar * p.bar;
-        for (const n of parseMel(sec.mel)) { if (n.m != null) add(t, 'flute', n.m + (f.oct || 0), n.d, f.oct ? .65 : .85); t += n.d; }
+        for (const n of parseMel(sec.mel)) { if (n.m != null) tune(t, n.m + (f.oct || 0), n.d, f.oct ? .65 : .85); t += n.d; }
       }
       bar += chords.length;
     }
@@ -90,6 +105,7 @@ const Music = (() => {
 
   // ---------------------------------------------------------------- the instruments
   let ctx = null, master = null, verb = null, noise = null, fx = null, fxVerb = null;
+  let mix = null, luteBus = null, recWave = null, gurdyWave = null;
 
   function setup() {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -100,17 +116,26 @@ const Music = (() => {
     master = ctx.createGain();
     master.gain.value = pref.vol;
     master.connect(comp);
-    // a hall: a few seconds of fading noise used as the reverb's echo
-    const conv = ctx.createConvolver(), len = ctx.sampleRate * 2.6;
+    mix = ctx.createGain();                         // the band, brought up to the loudness of the old synth sound
+    mix.gain.value = 1.6;
+    mix.connect(master);
+    // a stone hall: a few seconds of fading noise as the echo, growing darker as it fades,
+    // after a short gap while the sound travels to the walls
+    const conv = ctx.createConvolver(), len = ctx.sampleRate * 2.6, gap = Math.round(ctx.sampleRate * .018);
     const ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const d = ir.getChannelData(ch);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+      let lp = 0;
+      for (let i = gap; i < len; i++) {
+        const k = i / len;
+        lp += (.75 - .65 * k) * ((Math.random() * 2 - 1) - lp);
+        d[i] = lp * Math.pow(1 - k, 3) * 1.6;
+      }
     }
     conv.buffer = ir;
     verb = ctx.createGain();
     verb.gain.value = .32;
-    verb.connect(conv); conv.connect(master);
+    verb.connect(conv); conv.connect(mix);
     // sound effects have their own volume, and a smaller hall
     fx = ctx.createGain();
     fx.gain.value = pref.fx;
@@ -123,79 +148,150 @@ const Music = (() => {
     noise = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate);
     const nd = noise.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    // the lute's wooden body: every string goes through the same resonances
+    luteBus = ctx.createGain();
+    let node = luteBus;
+    for (const [type, f, q, gain] of [['highpass', 75, .7, 0], ['peaking', 210, 1.2, 5], ['peaking', 520, 1.5, 3], ['peaking', 2400, 1, -3], ['lowpass', 4200, .7, 0]]) {
+      const b = ctx.createBiquadFilter();
+      b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = gain;
+      node.connect(b); node = b;
+    }
+    out(node, .55);
+    // a recorder: a round fundamental with a little of the odd overtones, and almost no even ones
+    recWave = wave([1, .07, .2, .03, .07, .01, .025]);
+    // a hurdy-gurdy string: bowed by a wheel, so rich in overtones, rolled off at the top
+    gurdyWave = (wave(Array.from({ length: 24 }, (_, i) => Math.pow(i + 1, -.85) * (i % 2 ? .8 : 1))));
     return true;
+  }
+  function wave(amps) {
+    const re = new Float32Array(amps.length + 1), im = new Float32Array(amps.length + 1);
+    amps.forEach((a, i) => { im[i + 1] = a; });
+    return ctx.createPeriodicWave(re, im);
+  }
+
+  // A plucked string (Karplus–Strong): a burst of noise circulating in a delay line one period
+  // long, softened a little on every pass, so it starts bright and mellows as it rings, like gut
+  // strings. Worked out once per note (two takes each, so repeats differ) and kept.
+  const strings = new Map();
+  function pluck(m, take) {
+    const key = m * 2 + take;
+    if (strings.has(key)) return strings.get(key);
+    const sr = ctx.sampleRate, f = hz(m), N = Math.max(2, Math.floor(sr / f - .5));
+    const ring = Math.min(3.2, Math.max(1.2, 3.2 - (m - 40) * .06)), len = Math.round(sr * ring);
+    const buf = ctx.createBuffer(1, len, sr), y = buf.getChannelData(0);
+    const exc = new Float32Array(N), pickAt = Math.max(1, Math.round(N * .14));
+    let e = 0, mean = 0, peak = 0;
+    for (let i = 0; i < N; i++) { e += .55 * ((Math.random() * 2 - 1) - e); exc[i] = e; }
+    for (let i = N - 1; i >= pickAt; i--) exc[i] -= .85 * exc[i - pickAt];   // plucked near the bridge
+    for (let i = 0; i < N; i++) mean += exc[i] / N;
+    for (let i = 0; i < N; i++) { exc[i] -= mean; peak = Math.max(peak, Math.abs(exc[i])); }
+    const rho = Math.pow(10, -3 / (ring * f));                              // fades by 60 dB over the ring
+    for (let i = 0; i < len; i++) {
+      y[i] = i < N ? exc[i] / peak : rho * .5 * (y[i - N] + (i > N ? y[i - N - 1] : 0));
+    }
+    const s = { buf, rate: f * (N + .5) / sr, ring };                     // the rate trims the pitch exactly
+    strings.set(key, s);
+    return s;
+  }
+  function string(m, t, d, v, damp) {
+    const s = pluck(m, Math.random() < .5 ? 0 : 1), src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = s.buf; src.playbackRate.value = s.rate;
+    const stop = t + Math.min(s.ring / s.rate, damp ? d + .15 : s.ring);
+    g.gain.setValueAtTime(v, t);
+    g.gain.setValueAtTime(v, stop - .12);
+    g.gain.linearRampToValueAtTime(0, stop);
+    src.connect(g); g.connect(luteBus);
+    src.start(t); src.stop(stop + .02);
   }
 
   // a sound's last stop: straight to the speakers and a little into the hall
-  function out(node, wet = 1) { node.connect(master); if (wet) { const s = ctx.createGain(); s.gain.value = wet; node.connect(s); s.connect(verb); } }
+  function out(node, wet = 1) { node.connect(mix); if (wet) { const s = ctx.createGain(); s.gain.value = wet; node.connect(s); s.connect(verb); } }
   function osc(type, f, t, stop) { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.start(t); o.stop(stop); return o; }
 
   const VOICES = {
-    flute(m, t, d, v) {                             // breathy, with a vibrato that grows in long notes
+    flute(m, t, d, v) {                             // a recorder: a soft chiff, breath in the tone, late vibrato
       const f = hz(m), end = t + d, g = ctx.createGain(), lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass'; lp.frequency.value = 3200;
+      lp.type = 'lowpass'; lp.frequency.value = 4800;
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v * .16, t + .05);
-      g.gain.setValueAtTime(v * .14, Math.max(t + .05, end - .06));
-      g.gain.linearRampToValueAtTime(0, end + .1);
-      const a = osc('sine', f, t, end + .15), b = osc('triangle', f * 2, t, end + .15), bg = ctx.createGain();
-      bg.gain.value = .12;
-      const lfo = osc('sine', 5.2, t, end + .15), depth = ctx.createGain();
-      depth.gain.setValueAtTime(0, t);
-      depth.gain.linearRampToValueAtTime(f * .006, t + Math.min(.4, d));
-      lfo.connect(depth); depth.connect(a.frequency); depth.connect(b.frequency);
-      a.connect(g); b.connect(bg); bg.connect(g); g.connect(lp);
-      out(lp, .9);
-    },
-    lute(m, t, d, v) {                              // a plucked string: bright at first, then mellow
-      const f = hz(m), g = ctx.createGain(), lp = ctx.createBiquadFilter(), ring = Math.max(.9, d);
-      lp.type = 'lowpass'; lp.Q.value = 2;
-      lp.frequency.setValueAtTime(2600, t);
-      lp.frequency.exponentialRampToValueAtTime(500, t + .35);
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v * .07, t + .004);
-      g.gain.exponentialRampToValueAtTime(.0005, t + ring);
-      const a = osc('sawtooth', f, t, t + ring), b = osc('triangle', f, t, t + ring);
-      a.detune.value = 4;
-      a.connect(lp); b.connect(lp); lp.connect(g);
-      out(g, .5);
-    },
-    bass(m, t, d, v) {
-      const g = ctx.createGain(), lp = ctx.createBiquadFilter(), end = t + d;
-      lp.type = 'lowpass'; lp.frequency.value = 700;
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v * .2, t + .015);
-      g.gain.exponentialRampToValueAtTime(v * .08, t + .5);
-      g.gain.linearRampToValueAtTime(0, end);
-      const a = osc('triangle', hz(m), t, end + .05), b = osc('sine', hz(m) / 2, t, end + .05), bg = ctx.createGain();
+      g.gain.linearRampToValueAtTime(v * .13, t + .03);
+      g.gain.linearRampToValueAtTime(v * .11, t + Math.min(.25, d));
+      g.gain.setValueAtTime(v * .11, Math.max(t + .03, end - .05));
+      g.gain.linearRampToValueAtTime(0, end + .07);
+      const o = ctx.createOscillator();
+      o.setPeriodicWave(recWave);
+      o.frequency.setValueAtTime(f * .99, t);             // the note settles onto its pitch
+      o.frequency.exponentialRampToValueAtTime(f, t + .04);
+      o.start(t); o.stop(end + .12);
+      if (d > .35) {
+        const lfo = osc('sine', 4.6 + Math.random() * .8, t, end + .12), depth = ctx.createGain();
+        depth.gain.setValueAtTime(0, t + .25);
+        depth.gain.linearRampToValueAtTime(f * .0035, t + Math.min(.8, d));
+        lfo.connect(depth); depth.connect(o.frequency);
+      }
+      o.connect(g);
+      // breath: noise tuned to the note, and a little air on top
+      const br = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), bg = ctx.createGain();
+      br.buffer = noise; br.loop = true; br.loopStart = Math.random() * .3;
+      bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 7;
       bg.gain.value = .5;
-      a.connect(lp); b.connect(bg); bg.connect(lp); lp.connect(g);
-      out(g, .15);
+      br.connect(bp); bp.connect(bg); bg.connect(g);
+      const air = ctx.createBiquadFilter(), ag = ctx.createGain();
+      air.type = 'highpass'; air.frequency.value = 5000; ag.gain.value = .03;
+      br.connect(air); air.connect(ag); ag.connect(g);
+      br.start(t, Math.random() * .3); br.stop(end + .12);
+      g.connect(lp);
+      out(lp, .85);
+      const cg = env(t, v * .035, .035, .002);           // the chiff as the air first catches the edge
+      noiseThrough(t, 'bandpass', Math.min(f * 3, 9000), 2, cg, .06);
+      cg.connect(lp);
     },
-    drum(m, t, d, v) {                              // a frame drum: a soft thump and a little skin
-      const g = ctx.createGain(), o = osc('sine', 120, t, t + .4);
-      o.frequency.exponentialRampToValueAtTime(52, t + .18);
-      g.gain.setValueAtTime(v * .45, t);
-      g.gain.exponentialRampToValueAtTime(.001, t + .35);
-      o.connect(g); out(g, .25);
-      const n = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), ng = ctx.createGain();
-      n.buffer = noise; bp.type = 'bandpass'; bp.frequency.value = 1500; bp.Q.value = .8;
-      ng.gain.setValueAtTime(v * .07, t);
-      ng.gain.exponentialRampToValueAtTime(.001, t + .09);
-      n.connect(bp); bp.connect(ng); out(ng, .3);
-      n.start(t); n.stop(t + .1);
+    lute(m, t, d, v) { string(m, t, d, v * .2, false); },
+    bass(m, t, d, v) { string(m, t, d, v * .3, true); },  // the low course, damped when the bass moves
+    drum(m, t, d, v) {                              // a frame drum: a deep stroke near the middle, light taps at the rim
+      if (m) {
+        [[82, 70, .32, .5], [131, 122, .16, .2], [197, 190, .08, .08]].forEach(([f0, f1, len, a]) => {
+          const o = osc('sine', f0, t, t + len + .05), g = env(t, v * a, len, .002);
+          o.frequency.exponentialRampToValueAtTime(f1, t + len);
+          o.connect(g); out(g, .3);
+        });
+        const ng = env(t, v * .12, .03, .001);
+        noiseThrough(t, 'lowpass', 500, .7, ng, .05); out(ng, .2);
+      } else {
+        const o = osc('sine', 245, t, t + .1), g = env(t, v * .12, .06, .001);
+        o.connect(g); out(g, .3);
+        const ng = env(t, v * .1, .05, .001);
+        noiseThrough(t, 'bandpass', 1900, 1.1, ng, .07); out(ng, .3);
+      }
+    },
+    jingle(m, t, d, v) {                            // the little cymbals in the drum's frame
+      for (let k = 0; k < 3; k++) {
+        const tt = t + k * .011 + Math.random() * .007, g = env(tt, v * .035 / Math.sqrt(k + 1), .11, .001);
+        noiseThrough(tt, 'bandpass', 6800 + Math.random() * 1800, 3.5, g, .14); out(g, .45);
+      }
     },
   };
 
-  function drone(notes, t, dur) {                   // a low hum under the whole piece, like a hurdy-gurdy
-    const g = ctx.createGain(), lp = ctx.createBiquadFilter(), end = t + dur;
-    lp.type = 'lowpass'; lp.frequency.value = 480;
+  function drone(notes, t, dur) {                   // a hurdy-gurdy hum under the whole piece
+    const g = ctx.createGain(), lp = ctx.createBiquadFilter(), pk = ctx.createBiquadFilter(), end = t + dur;
+    lp.type = 'lowpass'; lp.frequency.value = 1300;
+    pk.type = 'peaking'; pk.frequency.value = 650; pk.Q.value = 1.1; pk.gain.value = 5;
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(.035, t + 3);
-    g.gain.setValueAtTime(.035, end - 3);
+    g.gain.linearRampToValueAtTime(.022, t + 3);
+    g.gain.setValueAtTime(.022, end - 3);
     g.gain.linearRampToValueAtTime(0, end);
-    for (const n of notes) for (const det of [-6, 6]) { const o = osc('sawtooth', hz(midi(n)), t, end + .1); o.detune.value = det; o.connect(lp); }
-    lp.connect(g); out(g, .6);
+    // the wheel never turns quite evenly: a slight, slow wander in pitch and a faint pulse
+    const wobble = ctx.createGain();
+    wobble.gain.value = 1;
+    const pulse = osc('sine', 4.3, t, end + .1), pd = ctx.createGain();
+    pd.gain.value = .06; pulse.connect(pd); pd.connect(wobble.gain);
+    for (const n of notes) {
+      const f = hz(midi(n)), o = ctx.createOscillator();
+      o.setPeriodicWave(gurdyWave); o.frequency.value = f; o.start(t); o.stop(end + .1);
+      const drift = osc('sine', .17 + Math.random() * .1, t, end + .1), dd = ctx.createGain();
+      dd.gain.value = f * .0015; drift.connect(dd); dd.connect(o.frequency);
+      o.connect(wobble);
+    }
+    wobble.connect(pk); pk.connect(lp); lp.connect(g); out(g, .6);
   }
 
   // ---------------------------------------------------------------- sound effects
