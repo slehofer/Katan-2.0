@@ -107,8 +107,33 @@ const Board3D = (() => {
     });
   }
   let TERRAIN_MATS = null;
+  // The terrain textures made in Blender (terrain.js, by tools/terrain.py): each covers one board unit.
+  const TT = typeof TERRAIN_TEXTURES !== 'undefined' ? TERRAIN_TEXTURES : null;
+  const ttCache = {};
+  function ttex(key, colour = true) {
+    if (!ttCache[key]) {
+      const t = new THREE.TextureLoader().load(TT[key]);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      ttCache[key] = t;
+    }
+    return ttCache[key];
+  }
+  function ttMat(name, o = {}) {
+    return new THREE.MeshStandardMaterial({ map: ttex(name), normalMap: ttex(name + 'N', false), normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.95, ...o });
+  }
   function terrainMats() {
     if (TERRAIN_MATS) return TERRAIN_MATS;
+    if (TT) {
+      TERRAIN_MATS = {
+        forest: ttMat('forest'), pasture: ttMat('grass'), fields: ttMat('grass'), hills: ttMat('clay'),
+        mountains: ttMat('rock'), desert: ttMat('sand', { roughness: 1 }),
+        basalt: ttMat('basalt'),                     // the mountains of the volcanic island
+      };
+      TERRAIN_MATS.side = terrainSide();
+      return TERRAIN_MATS;
+    }
     const top = (base, colors, seed, extra, o = {}) => new THREE.MeshStandardMaterial({ map: noiseTexture(base, colors, seed, extra), roughness: 0.95, ...o });
     TERRAIN_MATS = {
       forest: top('#35602c', ['#264a20', '#3f6f33', '#2c5225', '#4a5a2a', '#5b4a2c'], 11),
@@ -139,17 +164,20 @@ const Board3D = (() => {
           g.stroke();
         }
       }),
-      side: new THREE.MeshStandardMaterial({
-        roughness: 1,
-        map: canvasTex(256, (g, s) => {
-          const rng = mulberry(17);
-          g.fillStyle = '#6a4a2f'; g.fillRect(0, 0, s, s);
-          for (let y = 0; y < s; y += 6 + rng() * 10) { g.fillStyle = shade('#6a4a2f', (rng() - 0.5) * 0.4); g.fillRect(0, y, s, 3 + rng() * 6); }
-          speckle(g, s, ['#4f3621', '#82603f', '#5c4129'], 500, 1, 4, 0.5, rng);
-        }),
-      }),
+      side: terrainSide(),
     };
     return TERRAIN_MATS;
+  }
+  function terrainSide() {                         // the tiles' edges: layered earth
+    return new THREE.MeshStandardMaterial({
+      roughness: 1,
+      map: canvasTex(256, (g, s) => {
+        const rng = mulberry(17);
+        g.fillStyle = '#6a4a2f'; g.fillRect(0, 0, s, s);
+        for (let y = 0; y < s; y += 6 + rng() * 10) { g.fillStyle = shade('#6a4a2f', (rng() - 0.5) * 0.4); g.fillRect(0, y, s, 3 + rng() * 6); }
+        speckle(g, s, ['#4f3621', '#82603f', '#5c4129'], 500, 1, 4, 0.5, rng);
+      }),
+    });
   }
 
   // a round token (number or harbour) with its top face drawn on a canvas
@@ -308,11 +336,96 @@ const Board3D = (() => {
     const rng = mulberry(21);
     g.fillStyle = colors[0]; g.fillRect(0, 0, s, s);
     speckle(g, s, colors.slice(1), 500, 8, 30, 0.35, rng);
+    if (TT) return;                                // the moving waves and ripples do the rest
     g.strokeStyle = 'rgba(210,240,255,0.35)';
     for (let i = 0; i < 160; i++) {
       const x = rng() * s, y = rng() * s, w = 8 + rng() * 22;
       g.lineWidth = 1 + rng() * 1.5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y - 3, x + w, y); g.stroke();
     }
+  }
+
+  // ------------------------------------------------------------ the sea
+  // A finely divided hexagon of water whose surface rises and falls in small waves (several
+  // crossing trains of them, worked out on the graphics card), calm at the beaches, with light
+  // shallows near the land, white crests in rough weather and fine ripples drifting over it all.
+  const SEA_STEP = 0.075;
+  const seaU = { uTime: { value: 0 }, uAmp: { value: 0.006 }, uFoam: { value: 0.4 } };
+  const WAVES = [[1, 0.25, 7.5, 1.6, 0.38], [-0.45, 1, 9.5, 1.9, 0.27], [0.7, -0.75, 13, 2.4, 0.18], [-1, -0.3, 18, 3.0, 0.11], [0.2, 1, 24, 3.6, 0.06]];
+  let seaMesh = null, waterNormal = null;
+  function seaGeometry() {
+    const R = FRAME_IN + 0.3, A = R * Math.cos(Math.PI / 6), n = Math.ceil(2 * R / SEA_STEP);
+    // the frame's corners point along x, so its sides face 30°, 90° and 150°
+    const inside = (x, z) => [30, 90, 150].every(b => Math.abs(x * Math.cos(b * Math.PI / 180) + z * Math.sin(b * Math.PI / 180)) <= A + 1e-6);
+    const pos = [], uv = [], idx = [], at = new Map();
+    const vert = (i, j) => {
+      const k = i * (n + 1) + j;
+      if (!at.has(k)) {
+        const x = -R + i * SEA_STEP, z = -R + j * SEA_STEP;
+        at.set(k, pos.length / 3);
+        pos.push(x, 0, z); uv.push(x / (2 * R) + 0.5, 0.5 - z / (2 * R));
+      }
+      return at.get(k);
+    };
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x0 = -R + i * SEA_STEP, z0 = -R + j * SEA_STEP, x1 = x0 + SEA_STEP, z1 = z0 + SEA_STEP;
+      if (!inside(x0, z0) && !inside(x1, z0) && !inside(x0, z1) && !inside(x1, z1)) continue;
+      const a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
+      idx.push(a, c, b, b, c, d);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
+    g.setAttribute('shore', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1));
+    g.setIndex(idx);
+    return g;
+  }
+  function seaMaterial() {
+    const m = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.18, metalness: 0.1, vertexColors: true });
+    waterNormal = ttex('seaN', false);
+    waterNormal.repeat.set(20, 20);
+    m.normalMap = waterNormal; m.normalScale = new THREE.Vector2(0.6, 0.6);
+    const sum = WAVES.map(([dx, dz, k, w, a]) => {
+      const l = Math.hypot(dx, dz);
+      return `ph = dot(vec2(${(dx / l).toFixed(3)}, ${(dz / l).toFixed(3)}), wp) * ${k.toFixed(2)} + uTime * ${w.toFixed(2)};
+        wh += ${a.toFixed(3)} * sin(ph); wd += ${(a * k).toFixed(3)} * cos(ph) * vec2(${(dx / l).toFixed(3)}, ${(dz / l).toFixed(3)});`;
+    }).join('\n');
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, seaU);
+      sh.vertexShader = 'attribute float shore;\nuniform float uTime;\nuniform float uAmp;\nvarying float vCrest;\n' + sh.vertexShader
+        .replace('#include <beginnormal_vertex>', `
+          vec2 wp = position.xz; float wh = 0.0, ph; vec2 wd = vec2(0.0);
+          ${sum}
+          float amp = uAmp * shore;
+          vec3 objectNormal = normalize(vec3(-wd.x * amp * 9.0, 1.0, -wd.y * amp * 9.0));   // lit as if steeper: small waves that still catch the light
+          #ifdef USE_TANGENT
+            vec3 objectTangent = vec3(tangent.xyz);
+          #endif`)
+        .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position); transformed.y += wh * amp; vCrest = wh * shore;');
+      sh.fragmentShader = 'uniform float uFoam;\nvarying float vCrest;\n' + sh.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.97, 1.0), smoothstep(0.55, 0.92, vCrest) * uFoam);`);
+    };
+    return m;
+  }
+  // after the island is laid out: calm, light shallows near the land, deeper colour further out
+  function shapeSea() {
+    if (!seaMesh) return;
+    const g = seaMesh.geometry, pos = g.attributes.position, col = g.attributes.color, shore = g.attributes.shore;
+    const shallow = [1.2, 1.75, 1.55], deep = [0.78, 0.84, 0.95];
+    const hexes = GEO.hexes;
+    for (let k = 0; k < pos.count; k++) {
+      const x = pos.getX(k) * boardScale, z = pos.getZ(k) * boardScale;
+      let d = Infinity;
+      for (const h of hexes) { const dd = (x - h.x) * (x - h.x) + (z - h.z) * (z - h.z); if (dd < d) d = dd; }
+      d = Math.sqrt(d);
+      const s = Math.min(1, Math.max(0, (d - 1.22) / 0.7)), c = Math.min(1, Math.max(0, (d - 1.05) / 1.6));
+      shore.setX(k, s * s * (3 - 2 * s));
+      const e = c * c * (3 - 2 * c);
+      col.setXYZ(k, shallow[0] + (deep[0] - shallow[0]) * e, shallow[1] + (deep[1] - shallow[1]) * e, shallow[2] + (deep[2] - shallow[2]) * e);
+    }
+    shore.needsUpdate = true; col.needsUpdate = true;
   }
   // The frame as a joiner would make it: six boards mitred at the corners, each with its grain
   // running along its length, on a plinth whose grain runs round the sides. Each board takes a
@@ -364,6 +477,14 @@ const Board3D = (() => {
       trayGroup.add(rim);
     }
     waterTex = canvasTex(512, (g, s) => paintWater(g, s, THEME_LOOK.classic.water), 3);
+    if (TT) {                                      // the moving sea
+      waterMat = seaMaterial();
+      seaMesh = new THREE.Mesh(seaGeometry(), waterMat);
+      seaMesh.position.y = SEA_Y;
+      seaMesh.receiveShadow = true;
+      trayGroup.add(seaMesh);
+      return;
+    }
     waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.22, metalness: 0.15 });
     const water = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), waterMat);
     water.rotation.x = -Math.PI / 2;
@@ -406,7 +527,8 @@ const Board3D = (() => {
     life.vents = [];
     GEO.hexes.forEach(h => {
       const t = S.tiles[h.id];
-      const tile = mesh(tileGeo, [tm[t.terrain], tm.side], h.x, 0, h.z);
+      const top = look.lava && t.terrain === 'mountains' && tm.basalt ? tm.basalt : tm[t.terrain];
+      const tile = mesh(tileGeo, [top, tm.side], h.x, 0, h.z);
       tile.userData.hex = h.id;
       tile.rotation.y = (Math.floor(mulberry(S.seed + h.id)() * 6)) * Math.PI / 3; // vary the texture
       islandGroup.add(tile); tileMeshes.push(tile);
@@ -431,9 +553,14 @@ const Board3D = (() => {
     const snowy = look.snow ? GEO.hexes.filter(h => S.tiles[h.id].terrain !== 'desert') : [];
     life.snow = snowy.length ? new THREE.Mesh(hexShapeGeo(0.95, TOP + 0.003, snowy, true), snowMat()) : null;
     if (life.snow) { life.snow.receiveShadow = true; life.snow.renderOrder = -2; islandGroup.add(life.snow); }
-    // things that move: trees in the wind, grazing sheep
-    life.sway = []; life.sheep = [];
-    islandGroup.traverse(o => { if (o.userData.sway !== undefined) life.sway.push(o); if (o.userData.sheep !== undefined) life.sheep.push(o); });
+    // things that move: trees in the wind, grazing sheep, windmill sails
+    life.sway = []; life.sheep = []; life.mills = [];
+    islandGroup.traverse(o => {
+      if (o.userData.sway !== undefined) life.sway.push(o);
+      if (o.userData.sheep !== undefined) life.sheep.push(o);
+      if (o.userData.mill !== undefined) life.mills.push(o);
+    });
+    shapeSea();
     worldSnap = true;                              // a new island starts in its season straight away
     setWorld(world);
     intro();
@@ -485,6 +612,288 @@ const Board3D = (() => {
   const G = {}; // shared geometries
   function geo(name, make) { return G[name] || (G[name] = make()); }
 
+
+  // ------------------------------------------------------------ meadows, farmland, mountains
+  // A meadow: tufts of grass and drifts of wildflowers all over, a few bushes, sheep, a fence,
+  // sometimes a pond with reeds or a lone tree.
+  function meadow(g, rng, pick) {
+    const ring = (n, rMin, rMax) => Array.from({ length: n }, () => {
+      const a = rng() * Math.PI * 2, r = rMin + Math.sqrt(rng()) * (rMax - rMin);
+      return [Math.cos(a) * r, Math.sin(a) * r];
+    });
+    const dummy = new THREE.Object3D(), c = new THREE.Color();
+    const tufts = new THREE.InstancedMesh(geo('tuft', () => new THREE.ConeGeometry(0.016, 0.05, 4).translate(0, 0.022, 0)), leaf('#5f9c36', 'crop'), 90);
+    ring(90, 0.33, 0.78).forEach(([x, z], i) => {
+      dummy.position.set(x, 0, z); dummy.rotation.set((rng() - 0.5) * 0.5, rng() * 6, (rng() - 0.5) * 0.5);
+      dummy.scale.set(1, 0.6 + rng() * 0.8, 1); dummy.updateMatrix(); tufts.setMatrixAt(i, dummy.matrix);
+      tufts.setColorAt(i, c.setScalar(0.75 + rng() * 0.45));
+    });
+    tufts.receiveShadow = true; g.add(tufts);
+    const colours = ['#f7f4ea', '#f7f4ea', '#f4d43c', '#b98ee6', '#f29ac2'];
+    const flowers = new THREE.InstancedMesh(geo('flower', () => new THREE.IcosahedronGeometry(0.009, 0)), leaf('#ffffff', 'flower'), 70);
+    let k = 0;
+    for (let d = 0; d < 7; d++) {                  // flowers grow in drifts
+      const [cx, cz] = ring(1, 0.38, 0.7)[0], col = pick(colours);
+      for (let i = 0; i < 10; i++, k++) {
+        dummy.position.set(cx + (rng() - 0.5) * 0.16, 0.012 + rng() * 0.012, cz + (rng() - 0.5) * 0.16);
+        dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(0.7 + rng() * 0.6); dummy.updateMatrix();
+        flowers.setMatrixAt(k, dummy.matrix); flowers.setColorAt(k, c.set(col));
+      }
+    }
+    g.add(flowers);
+    for (const [x, z] of spots(rng, 3, 0.45, 0.7, 0.2)) {
+      const bush = mesh(geo('bush', () => new THREE.IcosahedronGeometry(0.06, 0)), leaf(pick(['#5f9a35', '#4f8a2e']), 'broad'), x, 0.03, z);
+      bush.scale.set(1.3, 0.75, 1.1); bush.rotation.y = rng() * 6; g.add(bush);
+    }
+    if (rng() < 0.4) {                             // a pond with a muddy edge and reeds
+      const [px, pz] = spots(rng, 1, 0.48, 0.58, 0)[0], s = 0.09 + rng() * 0.03;
+      const mud = mesh(geo('pondrim', () => new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2)), mat('#6b5a3a', { roughness: 1 }), px, 0.003, pz, false);
+      mud.scale.set(s * 1.25, 1, s * 0.95); g.add(mud);
+      const pond = mesh(geo('pond', () => new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2)), mat('#3d7896', { roughness: 0.12, metalness: 0.2, flatShading: false }), px, 0.005, pz, false);
+      pond.scale.set(s * 1.05, 1, s * 0.78); g.add(pond);
+      for (let i = 0; i < 7; i++) {
+        const a = rng() * Math.PI * 2;
+        const reed = mesh(geo('reed', () => new THREE.CylinderGeometry(0.003, 0.004, 0.06, 4).translate(0, 0.03, 0)), leaf('#6f8a3a', 'crop'), px + Math.cos(a) * s * 1.1, 0, pz + Math.sin(a) * s * 0.85);
+        reed.rotation.set((rng() - 0.5) * 0.4, 0, (rng() - 0.5) * 0.4); reed.scale.y = 0.7 + rng() * 0.6; g.add(reed);
+      }
+    } else if (rng() < 0.6) {                      // a lone tree for the sheep to shelter under
+      const [x, z] = spots(rng, 1, 0.5, 0.62, 0)[0], tree = new THREE.Group();
+      tree.add(mesh(geo('trunk', () => new THREE.CylinderGeometry(0.016, 0.024, 0.08, 5)), mat('#5a3b22'), 0, 0.04, 0));
+      tree.add(mesh(geo('crown', () => new THREE.IcosahedronGeometry(0.075, 0)), leaf('#4c7d34', 'broad'), 0, 0.14, 0));
+      tree.scale.setScalar(1.15); tree.position.set(x, 0, z); tree.userData.sway = rng() * 6; g.add(tree);
+    }
+    for (const [x, z] of spots(rng, 4, 0.38, 0.66, 0.16)) {
+      const sheep = new THREE.Group();
+      const body = mesh(geo('wool', () => new THREE.IcosahedronGeometry(0.045, 1)), mat('#f1ede2'), 0, 0.055, 0);
+      body.scale.set(1.45, 1, 1.05); sheep.add(body);
+      sheep.add(mesh(geo('head', () => new THREE.IcosahedronGeometry(0.022, 0)), mat('#2c2824'), 0.068, 0.07, 0));
+      for (const [lx, lz] of [[0.035, 0.02], [0.035, -0.02], [-0.035, 0.02], [-0.035, -0.02]]) sheep.add(mesh(geo('leg', () => new THREE.CylinderGeometry(0.007, 0.007, 0.03, 4)), mat('#2c2824'), lx, 0.015, lz));
+      sheep.position.set(x, 0, z); sheep.rotation.y = rng() * 6; sheep.userData.sheep = rng() * 6;
+      g.add(sheep);
+    }
+    const a = rng() * Math.PI * 2, fence = new THREE.Group();
+    for (let i = 0; i < 4; i++) fence.add(mesh(geo('post', () => new THREE.BoxGeometry(0.014, 0.06, 0.014)), mat('#7a5634'), i * 0.07, 0.03, 0));
+    fence.add(mesh(geo('rail', () => new THREE.BoxGeometry(0.22, 0.01, 0.01)), mat('#8a6440'), 0.105, 0.045, 0));
+    fence.position.set(Math.cos(a) * 0.6, 0, Math.sin(a) * 0.6); fence.rotation.y = -a + Math.PI / 2;
+    g.add(fence);
+  }
+
+  // Farmland: a patchwork of fields round a clearing for the number, each with its own crop
+  // (ripe wheat, young green shoots or fresh ploughed earth) and its rows running its own way,
+  // grassy paths between them, a hedge here and there, and often a windmill.
+  let CROPS = null;
+  function cropMats() {
+    if (CROPS) return CROPS;
+    const make = (name, kind, h) => {
+      const m = ttMat(name, { roughness: 1, normalScale: new THREE.Vector2(1.2, 1.2) });
+      if (kind) leaves.set(m, { kind, base: new THREE.Color('#ffffff'), to: new THREE.Color('#ffffff') });
+      return { m, h };
+    };
+    return (CROPS = { wheat: make('wheat', 'crop', 0.026), sprouts: make('sprouts', 'crop', 0.01), ploughed: make('ploughed', null, 0.005) });
+  }
+  const HEX_A = 0.84 * Math.cos(Math.PI / 6);      // the fields stop short of the tile's edge, clear of the roads
+  const hexR = phi => HEX_A / Math.cos(phi - Math.round(phi / (Math.PI / 3)) * (Math.PI / 3));
+  function parcel(a0, a1, rIn, crop, rowAngle) {
+    const pts = [];
+    for (let k = 0, n = Math.max(2, Math.ceil((a1 - a0) / 0.06)); k <= n; k++) { const p = a0 + (a1 - a0) * k / n, r = hexR(p); pts.push([Math.cos(p) * r, Math.sin(p) * r]); }
+    for (let k = 0, n = Math.max(2, Math.ceil((a1 - a0) / 0.12)); k <= n; k++) { const p = a1 - (a1 - a0) * k / n; pts.push([Math.cos(p) * rIn, Math.sin(p) * rIn]); }
+    const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const b = Math.min(0.006, crop.h * 0.4);
+    const geom = new THREE.ExtrudeGeometry(shape, { depth: crop.h, bevelEnabled: true, bevelThickness: b, bevelSize: b * 0.8, bevelSegments: 1, curveSegments: 1 });
+    geom.rotateX(-Math.PI / 2);
+    geom.translate(0, b - 0.002, 0);
+    // the texture's rows follow the field's own direction
+    const pos = geom.attributes.position, uv = geom.attributes.uv, cs = Math.cos(rowAngle), sn = Math.sin(rowAngle);
+    for (let k = 0; k < pos.count; k++) { const x = pos.getX(k), z = pos.getZ(k), y = pos.getY(k); uv.setXY(k, x * cs + z * sn, -x * sn + z * cs + y); }
+    const m = new THREE.Mesh(geom, crop.m);
+    m.castShadow = crop.h > 0.015; m.receiveShadow = true;
+    return m;
+  }
+  function farmland(g, rng, pick) {
+    const crops = cropMats();
+    const n = 4 + Math.floor(rng() * 3), w = Array.from({ length: n }, () => 0.7 + rng() * 0.8), tot = w.reduce((a, b) => a + b, 0);
+    let a = rng() * Math.PI * 2;
+    const mill = rng() < 0.55 ? Math.floor(rng() * n) : -1;
+    const gap = 0.05, rIn = 0.37;
+    const kinds = ['wheat', 'wheat', 'sprouts', 'ploughed', 'wheat', 'sprouts'];
+    w.forEach((wk, i) => {
+      const a0 = a, a1 = a + wk / tot * Math.PI * 2;
+      a = a1;
+      if (i === mill) {                            // a windmill on its patch of grass, with a haystack
+        const am = (a0 + a1) / 2, r = 0.6;
+        g.add(windmill(rng, Math.cos(am) * r, Math.sin(am) * r, am));
+        const hs = new THREE.Group();
+        hs.add(mesh(geo('hay', () => new THREE.CylinderGeometry(0.05, 0.06, 0.06, 8)), mat('#c99a3c'), 0, 0.03, 0));
+        hs.add(mesh(geo('haytop', () => new THREE.ConeGeometry(0.055, 0.06, 8)), mat('#d6a948'), 0, 0.09, 0));
+        const ah = am + (a1 - a0) * 0.28;
+        hs.position.set(Math.cos(ah) * 0.48, 0, Math.sin(ah) * 0.48); g.add(hs);
+        return;
+      }
+      const crop = crops[kinds[(i + Math.floor(rng() * 2)) % kinds.length]];
+      const row = (a0 + a1) / 2 + (rng() < 0.5 ? 0 : Math.PI / 2);
+      g.add(parcel(a0 + gap / 2, a1 - gap / 2, rIn, crop, row));
+      if (rng() < 0.35) {                          // a hedge along the path at this field's edge
+        for (let r = 0.44; r < hexR(a1) - 0.04; r += 0.07) {
+          const hb = mesh(geo('hedge', () => new THREE.IcosahedronGeometry(0.035, 0)), leaf(pick(['#3f6e2a', '#4a7a30']), 'broad'), Math.cos(a1) * r, 0.022, Math.sin(a1) * r);
+          hb.scale.set(1, 0.8, 1); hb.rotation.y = rng() * 6; g.add(hb);
+        }
+      }
+    });
+  }
+  function windmill(rng, x, z, facing) {
+    const m = new THREE.Group();
+    m.add(mesh(geo('millbody', () => new THREE.CylinderGeometry(0.045, 0.065, 0.2, 8)), mat('#e6ddca'), 0, 0.1, 0));
+    m.add(mesh(geo('millroof', () => new THREE.ConeGeometry(0.058, 0.07, 8)), mat('#7a4a2e'), 0, 0.235, 0));
+    m.add(mesh(geo('milldoor', () => new THREE.BoxGeometry(0.025, 0.04, 0.01)), mat('#5a3b22'), 0, 0.02, 0.06));
+    const sails = new THREE.Group();
+    sails.position.set(0, 0.19, 0.06);
+    sails.add(mesh(geo('hub', () => new THREE.CylinderGeometry(0.01, 0.01, 0.02, 6).rotateX(Math.PI / 2)), mat('#4a3020'), 0, 0, 0));
+    for (let k = 0; k < 4; k++) {
+      const arm = new THREE.Group();
+      arm.rotation.z = k * Math.PI / 2;
+      arm.add(mesh(geo('spar', () => new THREE.BoxGeometry(0.006, 0.14, 0.004)), mat('#5a3b22'), 0, 0.07, 0));
+      arm.add(mesh(geo('sail', () => new THREE.BoxGeometry(0.03, 0.1, 0.002)), mat('#efe6d2', { side: THREE.DoubleSide }), 0.018, 0.085, 0.003));
+      sails.add(arm);
+    }
+    sails.rotation.z = rng() * 6;
+    sails.userData.mill = 1;
+    m.add(sails);
+    m.position.set(x, 0, z);
+    m.rotation.y = Math.PI / 2 - facing;               // sails facing outwards, towards the sea breeze
+    return m;
+  }
+
+  // Mountains: rugged peaks built from a ring of ridges and gullies, rock on the slopes, scree
+  // and grass at the foot, snow where it's high and not too steep. On the volcanic island, one
+  // is a volcano: a broad cone with a crater full of lava and glowing flows down its sides.
+  let rockMats = null, lavaMat = null;
+  function peakMat(dark) {
+    if (!rockMats) {
+      // cover: a colour laid over the rock (snow, ash, grass, rust) and how much of it
+      const make = n => {
+        const m = new THREE.MeshStandardMaterial({ map: ttex(n), normalMap: ttex(n + 'N', false), vertexColors: true, flatShading: true, roughness: 0.92 });
+        m.onBeforeCompile = sh => {
+          sh.vertexShader = 'attribute vec4 cover;\nvarying vec4 vCover;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCover = cover;');
+          sh.fragmentShader = 'varying vec4 vCover;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vCover.rgb, vCover.a);');
+        };
+        return m;
+      };
+      rockMats = { rock: make('rock'), basalt: make('basalt') };
+    }
+    return dark ? rockMats.basalt : rockMats.rock;
+  }
+  function getLava() {
+    if (!lavaMat) {
+      const t = new THREE.TextureLoader().load(TT.lava);   // its own copy, so the flows creep while the crater pool stays
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+      lavaMat = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: '#ffffff', emissiveIntensity: 1.2, roughness: 0.55 });
+      lavaMat.userData.pool = new THREE.MeshStandardMaterial({ map: ttex('lava'), emissiveMap: ttex('lava'), emissive: '#ffffff', emissiveIntensity: 1.4, roughness: 0.5 });
+    }
+    return lavaMat;
+  }
+  // the height of a peak at (x, z) from its centre, before it is carved round the number token
+  function peakShape(rng, R, H, volcano) {
+    const ridges = Array.from({ length: 5 }, (_, i) => [3 + i, (rng() - 0.5) * (volcano ? 0.12 : 0.34) / (1 + i * 0.4), rng() * 6]);
+    const foot = Array.from({ length: 3 }, (_, i) => [2 + i, (rng() - 0.5) * 0.3, rng() * 6]);
+    const wave = (list, th) => list.reduce((s, [k, a, p]) => s + a * Math.cos(k * th + p), 0);
+    const tc = 0.2, D = 0.32;
+    const height = (x, z) => {
+      const th = Math.atan2(z, x), t = Math.hypot(x, z) / (R * (1 + wave(foot, th)));
+      if (t >= 1) return 0;
+      if (volcano) {
+        if (t < tc) return H * (1 - D * (1 - (t / tc) * (t / tc)));          // the crater's bowl
+        return H * Math.pow((1 - t) / (1 - tc), 1.7) * (1 + wave(ridges, th) * (t - tc) * 2);
+      }
+      const ridge = 1 + wave(ridges, th) * Math.min(1, t * 2.2);
+      return H * Math.pow(1 - t, 1.35) * ridge;
+    };
+    return { height, foot: th => R * (1 + wave(foot, th)), tc };
+  }
+  // keep the number token clear, and the mountain on its tile
+  function carve(px, pz, x, z, y) {
+    let wx = px + x, wz = pz + z;
+    const d = Math.hypot(wx, wz);
+    if (d > 0.8) { wx *= 0.8 / d; wz *= 0.8 / d; }
+    const k = Math.min(1, Math.max(0, (Math.hypot(wx, wz) - 0.3) / 0.14));
+    return [wx, y * k * k * (3 - 2 * k), wz];
+  }
+  function peak(g, rng, px, pz, R, H, o) {
+    const S = peakShape(rng, R, H, o.volcano), NR = o.volcano ? 14 : 9, NS = o.volcano ? 30 : 22;
+    const P = [];
+    for (let i = 0; i <= NR; i++) {
+      P.push([]);
+      for (let j = 0; j < NS; j++) {
+        const th = j / NS * Math.PI * 2, t = i / NR, r = t * S.foot(th) * (i === NR ? 1.02 : 1);
+        const x = Math.cos(th) * r, z = Math.sin(th) * r;
+        let y = i === NR ? -0.006 : S.height(x, z);
+        if (!o.volcano && i > 0 && i < NR) y += (rng() - 0.5) * H * 0.06;          // rough, broken rock
+        P[i].push(carve(px, pz, x, z, y));
+      }
+    }
+    const pos = [], col = [], cov = [], uv = [], top = o.volcano ? H : Math.max(...P.flat().map(p => p[1]));
+    const tri = (a, b, c) => {
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.hypot(nx, ny, nz) || 1;
+      const slope = ny / nl, hf = (a[1] + b[1] + c[1]) / 3 / top, dist = Math.hypot((a[0] + b[0] + c[0]) / 3 - px, (a[2] + b[2] + c[2]) / 3 - pz) / R;
+      const v = 0.85 + rng() * 0.3;
+      const cc = [v, v, v];
+      let cv = [0, 0, 0, 0];
+      if (o.volcano) {
+        if (dist < S.tc * 0.95) cc.fill(0.55);                                       // the crater's scorched inside
+        else if (dist < S.tc + 0.1) cv = [0.42, 0.2, 0.12, 0.55];                     // a rusty, steaming rim
+        else if (rng() < 0.2) cv = [0.36, 0.34, 0.32, 0.5];                           // streaks of pale ash
+      } else if (hf < 0.16 && !o.dark) cv = [0.3, 0.38, 0.16, 0.5];                  // grass and scree at the foot
+      else if (hf > 0.5 && slope > 0.18) cv = o.dark ? [0.4, 0.38, 0.36, 0.6] : [0.93, 0.95, 1.0, 0.92];   // snow, or ash on the dark island
+      else if (hf > 0.38 && slope > 0.5) cv = o.dark ? [0.36, 0.34, 0.33, 0.4] : [0.9, 0.92, 0.97, 0.6];
+      for (const p of [a, b, c]) {
+        pos.push(p[0], p[1], p[2]); col.push(...cc); cov.push(...cv);
+        uv.push((p[0] + p[1] * 0.7) * 1.6, (p[2] + p[1] * 0.7) * 1.6);
+      }
+    };
+    for (let j = 0; j < NS; j++) {
+      const j1 = (j + 1) % NS;
+      tri(P[0][j], P[1][j1], P[1][j]);             // the summit (or the crater's floor)
+      for (let i = 1; i < NR; i++) { tri(P[i][j], P[i][j1], P[i + 1][j]); tri(P[i][j1], P[i + 1][j1], P[i + 1][j]); }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geom.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geom.setAttribute('cover', new THREE.Float32BufferAttribute(cov, 4));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geom.computeVertexNormals();
+    const m = new THREE.Mesh(geom, peakMat(o.dark));
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+    if (!o.volcano) return;
+    // the crater's lava lake, and flows creeping down the slopes from notches in the rim
+    const lavaM = getLava(), floor = H * (1 - 0.32) + 0.008;
+    const pool = mesh(new THREE.CircleGeometry(S.foot(0) * S.tc * 0.78, 18).rotateX(-Math.PI / 2), lavaM.userData.pool, px, floor, pz, false);
+    g.add(pool);
+    const flows = 2 + Math.floor(rng() * 2);
+    for (let f = 0; f < flows; f++) {
+      const th0 = rng() * Math.PI * 2, wig = rng() * 6, end = 0.72 + rng() * 0.22;
+      const vs = [], us = [], ids = [], N = 18;
+      for (let s = 0; s <= N; s++) {
+        const t = S.tc * 0.9 + (end - S.tc * 0.9) * s / N, th = th0 + Math.sin(t * 6 + wig) * 0.22 * t;
+        const r = t * S.foot(th), cx = Math.cos(th) * r, cz = Math.sin(th) * r;
+        const wdt = (0.022 + 0.05 * t) * (1 - Math.pow(s / N, 3) * 0.7), tx = -Math.sin(th) * wdt, tz = Math.cos(th) * wdt;
+        for (const side of [-1, 1]) {
+          const x = cx + tx * side, z = cz + tz * side;
+          const [wx, wy, wz] = carve(px, pz, x, z, S.height(x, z));
+          vs.push(wx, wy + 0.008, wz); us.push(side * wdt * 3, t * S.foot(th) * 3);   // the crust's cells keep their shape
+        }
+        if (s) { const b = (s - 1) * 2; ids.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+      }
+      const fg = new THREE.BufferGeometry();
+      fg.setAttribute('position', new THREE.Float32BufferAttribute(vs, 3));
+      fg.setAttribute('uv', new THREE.Float32BufferAttribute(us, 2));
+      fg.setIndex(ids); fg.computeVertexNormals();
+      const flow = new THREE.Mesh(fg, lavaM);
+      flow.material.side = THREE.DoubleSide;
+      g.add(flow);
+    }
+    g.userData.vent = new THREE.Vector3(px, H + 0.03, pz);
+  }
   function scenery(terrain, rng, look = THEME_LOOK.classic) {
     const g = new THREE.Group();
     const pick = a => a[Math.floor(rng() * a.length)];
@@ -521,6 +930,10 @@ const Board3D = (() => {
         tree.scale.setScalar(s); tree.position.set(x, 0, z); tree.rotation.y = rng() * 6; tree.userData.sway = rng() * 6;
         g.add(tree);
       }
+    } else if (terrain === 'pasture' && TT) {
+      meadow(g, rng, pick);
+    } else if (terrain === 'fields' && TT) {
+      farmland(g, rng, pick);
     } else if (terrain === 'pasture') {
       for (const [x, z] of spots(rng, 4, 0.4, 0.68, 0.18)) {
         const bush = mesh(geo('bush', () => new THREE.IcosahedronGeometry(0.06, 0)), leaf(pick(['#5f9a35', '#4f8a2e']), 'broad'), x, 0.03, z);
@@ -573,6 +986,19 @@ const Board3D = (() => {
       for (let k = 0; k < 6; k++) kiln.add(mesh(geo('brick', () => new THREE.BoxGeometry(0.04, 0.02, 0.02)), mat('#b4472c'), 0.1 + (k % 3) * 0.045 - (k > 2 ? 0.02 : 0), 0.01 + (k > 2 ? 0.02 : 0), 0.02));
       kiln.position.set(kx, 0, kz); kiln.rotation.y = rng() * 6;
       g.add(kiln);
+    } else if (terrain === 'mountains' && TT) {
+      const pts = spots(rng, 3, 0.47, 0.6, 0.34);
+      if (look.lava) {                             // a volcano and a lesser dark peak beside it
+        const [vx, vz] = pts[0];
+        peak(g, rng, vx, vz, 0.52, 0.5 + rng() * 0.06, { volcano: true, dark: true });
+        if (pts[1]) peak(g, rng, pts[1][0], pts[1][1], 0.24, 0.28 + rng() * 0.08, { dark: true });
+      } else {
+        pts.forEach(([x, z], n) => peak(g, rng, x, z, n ? 0.25 + rng() * 0.05 : 0.33, n ? 0.32 + rng() * 0.12 : 0.55 + rng() * 0.1, {}));
+      }
+      for (const [x, z] of spots(rng, 5, 0.36, 0.74, 0.1)) {
+        const s = mesh(geo('rock', () => new THREE.DodecahedronGeometry(0.035, 0)), mat(look.lava ? '#3e3936' : '#7a766f'), x, 0.012, z);
+        s.scale.set(0.6 + rng() * 0.8, 0.5 + rng() * 0.5, 0.6 + rng() * 0.8); s.rotation.y = rng() * 6; g.add(s);
+      }
     } else if (terrain === 'mountains') {
       const volcano = look.lava ? Math.floor(rng() * 4) : -1;
       spots(rng, 4, 0.42, 0.62, 0.26).forEach(([x, z], n) => {
@@ -756,7 +1182,7 @@ const Board3D = (() => {
   // Waves glinting, surf at the shore, trees in the wind, cloud shadows drifting over the island,
   // gulls, boats sailing round, smoke from the chimneys. All of it light enough for a phone.
   const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const life = { foam: [], sway: [], sheep: [], chimneys: [], vents: [], snow: null, clouds: null, gulls: [], boats: [], smoke: [], rings: [], cloudTex: null, shake: 0 };
+  const life = { foam: [], sway: [], sheep: [], mills: [], chimneys: [], vents: [], snow: null, clouds: null, gulls: [], boats: [], smoke: [], rings: [], cloudTex: null, shake: 0 };
   let smokeTex = null;
   function softDot(size, inner, outer) {
     return canvasTex(size, (g, s) => {
@@ -953,8 +1379,8 @@ const Board3D = (() => {
   const SEASON_LOOK = {
     spring: { sun: '#fff0d8', sunI: 2.75, hemi: '#f2f0dc', hemiI: 0.9, tint: { forest: '#eaffe0', pasture: '#e4ffd0', fields: '#a8dc78', hills: '#f4ffe8' }, broad: ['#7cc04a', 0.35], conifer: null, crop: ['#86bf52', 0.7], snow: 0 },
     summer: { sun: '#ffd7a3', sunI: 2.85, hemi: '#ffe6c4', hemiI: 0.85, tint: {}, broad: null, conifer: null, snow: 0 },
-    autumn: { sun: '#ffbe7a', sunI: 2.6, hemi: '#ffd8ac', hemiI: 0.82, tint: { forest: '#f0d8b0', pasture: '#f2dc9c', hills: '#fff0e0' }, broad: 'autumn', conifer: null, snow: 0 },
-    winter: { sun: '#e6eeff', sunI: 2.35, hemi: '#dde8f6', hemiI: 0.95, tint: { forest: '#c4cfd6', pasture: '#c8d2c8', fields: '#a49484', hills: '#cfc6c2', mountains: '#dde2ea', desert: '#ece6dc' }, broad: ['#6e5a46', 0.75], conifer: ['#e4ecf2', 0.35], crop: ['#d8d6d0', 0.8], snow: 1 },
+    autumn: { sun: '#ffbe7a', sunI: 2.6, hemi: '#ffd8ac', hemiI: 0.82, tint: { forest: '#f0d8b0', pasture: '#f2dc9c', hills: '#fff0e0' }, broad: 'autumn', conifer: null, flower: ['#d8c08a', 0.6], snow: 0 },
+    winter: { sun: '#e6eeff', sunI: 2.35, hemi: '#dde8f6', hemiI: 0.95, tint: { forest: '#c4cfd6', pasture: '#c8d2c8', fields: '#a49484', hills: '#cfc6c2', mountains: '#dde2ea', desert: '#ece6dc' }, broad: ['#6e5a46', 0.75], conifer: ['#e4ecf2', 0.35], crop: ['#d8d6d0', 0.8], flower: ['#dfe4e6', 0.9], snow: 1 },
   };
   const AUTUMN = ['#c9622a', '#d98c2b', '#b8452a', '#e0b040', '#a86a2a'];
   const WEATHER_LOOK = {
@@ -1619,6 +2045,18 @@ const Board3D = (() => {
     requestAnimationFrame(loop);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (waterTex) { waterTex.offset.x += dt * 0.012 * wCur.waves; waterTex.offset.y += dt * 0.006 * wCur.waves; }
+    if (seaMesh) {                                 // the waves grow with the weather; white crests only when it blows
+      const w = wCur.waves;
+      seaU.uTime.value = reduceMotion ? 0 : now / 1000 * (0.75 + 0.25 * w);
+      seaU.uAmp.value = 0.0055 * (0.6 + 0.4 * w);
+      seaU.uFoam.value = Math.min(0.8, 0.12 + 0.22 * (w - 1));
+      waterNormal.offset.x -= dt * 0.018 * w; waterNormal.offset.y += dt * 0.011 * w;
+    }
+    if (lavaMat) {                                 // lava creeping down the volcano, glowing unevenly
+      lavaMat.map.offset.y += dt * 0.035;
+      lavaMat.emissiveIntensity = 1.15 + 0.2 * Math.sin(now / 430) + 0.1 * Math.sin(now / 170);
+    }
+    for (const m of life.mills) m.rotation.z -= dt * (0.5 + 0.45 * wCur.wind);
     const pulse = 0.55 + 0.45 * Math.sin(now / 260);
     markGroup.children.forEach(m => { if (m.userData.pulse) { m.material.opacity = 0.35 + 0.6 * pulse; } });
     flashes = flashes.filter(f => {
