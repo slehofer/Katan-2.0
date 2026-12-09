@@ -77,4 +77,5 @@ The game saves itself in the browser, so you can close it and pick up again with
 - `ui.js`: screen layout (player strip, left panel, bottom bar, points counter, side drawer, tile card), dialogs, drag and drop, input and online rooms, running the computer players, the map editor, the tutorial coach and tips
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
-- `music.js`: the background music and the soft sound effects, played live by the browser (no sound files), plus rain, wind and thunder for the weather; 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes
+- `music.js`: plays the background music in a shuffled order, and makes the soft sound effects and the rain, wind and thunder for the weather live in the browser; 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes
+- `music/`: the background music: *The Bard's Tale*, *Minstrel Dance*, *The Old Tower Inn* and *King's Feast* by [RandomMind](https://opengameart.org/users/randommind), from OpenGameArt, CC0 (free to use; credit appreciated)
