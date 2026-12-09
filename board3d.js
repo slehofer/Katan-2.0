@@ -564,7 +564,39 @@ const Board3D = (() => {
     const s = new THREE.Shape(); s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(0, h); s.closePath();
     const g = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false }); g.translate(0, 0, -d / 2); return g;
   }
+  // The pieces modelled in Blender (pieces.js, made by tools/pieces.py). Each part names its
+  // material slot: body, roof and trim take the player's colour, the rest are the Bandit's own.
+  const modelGeo = new Map();
+  function modelPart(kind, i, part) {
+    const key = kind + i;
+    if (!modelGeo.has(key)) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(part.p, 3));
+      g.setIndex(part.i);
+      g.computeVertexNormals();
+      modelGeo.set(key, g);
+    }
+    return modelGeo.get(key);
+  }
+  function modelPiece(kind, color, ghost) {
+    const parts = typeof PIECE_MODELS !== 'undefined' && PIECE_MODELS[kind];
+    if (!parts) return null;
+    const m = pieceMats(color || '#888', ghost), g = new THREE.Group();
+    const o = ghost ? { transparent: true, opacity: 0.6, depthWrite: false } : {};
+    const own = {
+      dark: () => mat('#2b2724', { roughness: 0.6, flatShading: false, ...o }),
+      shade: () => mat('#141110', { roughness: 0.9, flatShading: false, ...o }),
+      eye: () => mat('#ffcf6a', { emissive: '#ffb53d', emissiveIntensity: 1.4, flatShading: false, ...o }),
+    };
+    parts.forEach((part, i) => {
+      const material = m[part.m] || (own[part.m] ? own[part.m]() : m.body);
+      g.add(mesh(modelPart(kind, i, part), material, 0, 0, 0, !ghost && part.m !== 'eye'));
+    });
+    return g;
+  }
   function makePiece(kind, color, ghost) {
+    const model = modelPiece(kind, color, ghost);
+    if (model) return model;
     const m = pieceMats(color, ghost), g = new THREE.Group();
     const sh = !ghost;
     if (kind === 'road') {
@@ -609,7 +641,7 @@ const Board3D = (() => {
   // stomps). The first look at a game shows everything in place.
   let seenPieces = null, seenSeed = null;
   const drops = new Map();                         // piece key -> start time of its drop
-  const CHIMNEY = { village: new THREE.Vector3(0.05, 0.235, 0.04), town: new THREE.Vector3(-0.1, 0.215, 0.045) };
+  const CHIMNEY = { village: new THREE.Vector3(0.05, 0.245, 0.035), town: new THREE.Vector3(-0.13, 0.26, 0.04) };
   function syncPieces() {
     if (!api.ok || !S) return;
     const key = JSON.stringify([S.buildings, S.roads, S.bandit, S.players.map(p => p.color)]);
@@ -1488,8 +1520,8 @@ const Board3D = (() => {
     if (kind === 'road') piece.rotation.y = 0.5;
     else piece.rotation.y = 0.55;
     iconScene.add(piece);
-    const size = kind === 'road' ? 0.62 : kind === 'town' ? 0.62 : kind === 'bandit' ? 0.62 : 0.42;
-    const cy = kind === 'road' ? 0.03 : kind === 'town' ? 0.2 : kind === 'bandit' ? 0.24 : 0.11;
+    const size = kind === 'road' ? 0.62 : kind === 'town' ? 0.74 : kind === 'bandit' ? 0.62 : 0.42;
+    const cy = kind === 'road' ? 0.03 : kind === 'town' ? 0.29 : kind === 'bandit' ? 0.24 : 0.11;
     iconCam.position.set(0, cy + size * 0.9, size * 1.7);
     iconCam.lookAt(0, cy, 0);
     iconRenderer.render(iconScene, iconCam);
