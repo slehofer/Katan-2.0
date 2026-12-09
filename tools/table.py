@@ -172,23 +172,23 @@ def stains():
         for i in range(1, n + 1): s += r.normal() / i * np.cos(i * th + r.random() * 6.28)
         return s / 1.5
 
-    def mug_ring(cx, cz, rad, seed, strength=1.0, partial=False):
+    def mug_ring(cx, cz, rad, seed, strength=1.0, partial=False, colour='#2c1507'):
         r = np.random.default_rng(seed)
         dx, dz = X - cx, Z - cz
         d = np.hypot(dx, dz); th = np.arctan2(dz, dx)
         rr = rad * (1 + 0.025 * angle_noise(th, seed))
-        w = 0.035 * (1 + 0.5 * angle_noise(th, seed + 1))
+        w = 0.065 * (1 + 0.4 * angle_noise(th, seed + 1))
         edge = np.exp(-((d - rr) / np.maximum(w, 0.01)) ** 2)
-        fade = np.clip(0.55 + 0.6 * angle_noise(th, seed + 2), 0, 1)        # the ring breaks up
+        fade = np.clip(0.7 + 0.5 * angle_noise(th, seed + 2), 0, 1)        # the ring breaks up
         if partial: fade *= smooth(-0.2, 0.4, np.cos(th - r.random() * 6.28))
-        inner = smooth(rr + 0.02, rr - 0.08, d) * (0.12 + 0.08 * (n_hi - 0.5))
-        tide = np.exp(-((d - rr * 0.8) / 0.02) ** 2) * 0.12 * fade           # a fainter inner tide line
-        paint('#4a2810', (0.75 * edge * fade + inner + tide) * strength)
+        inner = smooth(rr + 0.02, rr - 0.08, d) * (0.28 + 0.12 * (n_hi - 0.5))
+        tide = np.exp(-((d - rr * 0.8) / 0.035) ** 2) * 0.2 * fade           # a fainter inner tide line
+        paint(colour, (0.95 * edge * fade + inner + tide) * strength)
         for _ in range(r.integers(2, 6)):                                   # splash drops
             ang = r.random() * 6.28; dist = rad + r.uniform(0.1, 0.6)
             sx, sz, sr = cx + np.cos(ang) * dist, cz + np.sin(ang) * dist, r.uniform(0.02, 0.07)
             dd = np.hypot(X - sx, Z - sz)
-            paint('#4a2810', (smooth(sr, sr * 0.5, dd) * 0.25 + np.exp(-((dd - sr) / 0.012) ** 2) * 0.4) * strength)
+            paint(colour, (smooth(sr, sr * 0.5, dd) * 0.25 + np.exp(-((dd - sr) / 0.012) ** 2) * 0.4) * strength)
 
     # coffee: a double ring where the mug was put down twice, a single one, and a faint old one
     mug_ring(-9.4, 2.6, 0.72, 41); mug_ring(-8.85, 3.15, 0.72, 42, 0.7, partial=True)
@@ -201,14 +201,35 @@ def stains():
     # a tea blot with a darker rim
     d = np.hypot(X + 7.2, Z - 7.6) * (1 + 0.25 * (n_low - 0.5) * 2)
     paint('#6b3a16', smooth(0.55, 0.45, d) * 0.22 + np.exp(-((d - 0.52) / 0.03) ** 2) * 0.35)
-    # candle wax drips where a candle stood
+    # more evenings of coffee, some of them long ago
+    mug_ring(-3.2, -9.6, 0.72, 45, 0.85)
+    mug_ring(8.3, -6.6, 0.7, 46, 0.65, partial=True)
+    mug_ring(-10.1, -3.3, 0.73, 47, 0.5)
+    mug_ring(10.5, 3.1, 0.71, 48, 0.35)
+    mug_ring(-1.4, 10.2, 0.72, 49, 0.6, partial=True)
+    # a red-wine glass ring, smaller and darker, with a drip that ran down the glass
+    mug_ring(-6.1, 8.5, 0.5, 53, 0.9, colour='#3e0c16')
+    d = np.hypot(X + 5.45, Z - 8.95)
+    paint('#3e0c16', smooth(0.13, 0.08, d * (1 + 0.3 * (n_hi - 0.5))) * 0.45)
+    # a trail of coffee drops from a mug carried to the board
     r = np.random.default_rng(61)
-    for _ in range(14):
-        ang = r.random() * 6.28; dist = abs(r.normal(0, 0.5))
-        cx, cz, sr = -7.8 + np.cos(ang) * dist, -6.6 + np.sin(ang) * dist, r.uniform(0.05, 0.2)
-        dd = np.hypot(X - cx, Z - cz) * (1 + 0.3 * (n_hi - 0.5))
-        paint('#f1e3c2', smooth(sr, sr * 0.75, dd) * 0.92)
-        paint('#c9b48c', np.exp(-((dd - sr * 0.9) / 0.012) ** 2) * 0.5)
+    for i in range(9):
+        f = i / 8
+        cx, cz = 9.6 + (8.3 - 9.6) * f + r.normal(0, 0.06), -2.2 + (-0.4 + 2.2) * f + r.normal(0, 0.06)
+        sr = r.uniform(0.025, 0.06) * (1.3 - 0.6 * f)
+        dd = np.hypot(X - cx, Z - cz)
+        paint('#2c1507', smooth(sr, sr * 0.5, dd) * 0.45 + np.exp(-((dd - sr) / 0.01) ** 2) * 0.4)
+    # a second hazy water ring, and a faint one where a glass sweated
+    for cx, cz, rad, s, seed in ((-8.2, -6.5, 0.6, 0.28, 55), (6.4, -9.0, 0.58, 0.18, 57)):
+        d = np.hypot(X - cx, Z - cz); th = np.arctan2(Z - cz, X - cx)
+        rr = rad * (1 + 0.03 * angle_noise(th, seed))
+        paint('#efe6d8', np.exp(-((d - rr) / 0.07) ** 2) * s * np.clip(0.6 + angle_noise(th, seed + 1), 0, 1) + smooth(rr, rr - 0.1, d) * 0.05)
+    # a little ink spot from someone keeping score
+    d = np.hypot(X - 0.6, Z + 10.4) * (1 + 0.4 * (n_hi - 0.5))
+    paint('#1c1a24', smooth(0.09, 0.06, d) * 0.7 + smooth(0.16, 0.1, d) * 0.15)
+    # a darker patina of hands and years round the board, in patches
+    patina = np.exp(-((R - 9.4) / 2.4) ** 2) * smooth(0.45, 0.8, vnoise(S, S, 40, 40, 33, octaves=3)) * 0.24
+    paint('#1c0d04', patina)
     # scratches: thin pale lines, more of them close to the board where pieces get slid about
     for i in range(170):
         while True:
