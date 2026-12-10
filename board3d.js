@@ -200,7 +200,7 @@ const Board3D = (() => {
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     } catch (e) { return false; }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(pixelRatio());
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -434,9 +434,98 @@ const Board3D = (() => {
     // things that move: trees in the wind, grazing sheep
     life.sway = []; life.sheep = [];
     islandGroup.traverse(o => { if (o.userData.sway !== undefined) life.sway.push(o); if (o.userData.sheep !== undefined) life.sheep.push(o); });
+    mergeStill(islandGroup);
     worldSnap = true;                              // a new island starts in its season straight away
     setWorld(world);
+    warmUp();
     intro();
+  }
+  // Most of the island never moves: rocks, fields, hills, number tokens, harbours. Drawn mesh by
+  // mesh that is hundreds of draw calls a frame (and as many again for the shadows), which is
+  // what made slower computers stutter. After a build they are merged into one mesh per material.
+  // Trees and sheep (they move) and the tiles (they are clicked) stay as they are.
+  let mergedGeos = [];
+  function mergeStill(root) {
+    mergedGeos.forEach(g => g.dispose()); mergedGeos = [];
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert();
+    const skip = new Set(tileMeshes);
+    for (const o of [...life.sway, ...life.sheep]) o.traverse(c => skip.add(c));
+    const buckets = new Map();
+    root.traverse(o => {
+      if (!o.isMesh || o.isInstancedMesh || skip.has(o) || o.renderOrder) return;
+      for (let a = o; a; a = a.parent) if (!a.visible) return;
+      const g = o.geometry, mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (mats.some(m => m.transparent) || g.attributes.tangent || Object.keys(g.morphAttributes).length || g.drawRange.start || g.drawRange.count !== Infinity) return;
+      const total = g.index ? g.index.count : g.attributes.position.count;
+      const parts = Array.isArray(o.material)
+        ? g.groups.map(gr => [gr.start, Math.min(gr.count, total - gr.start), o.material[gr.materialIndex]]).filter(p => p[2])
+        : [[0, total, o.material]];
+      const names = Object.keys(g.attributes).sort().join();
+      for (const [start, count, m] of parts) {
+        const key = m.uuid + '|' + names + '|' + o.castShadow + o.receiveShadow;
+        if (!buckets.has(key)) buckets.set(key, { m, names: Object.keys(g.attributes), shadow: [o.castShadow, o.receiveShadow], list: [] });
+        buckets.get(key).list.push({ o, start, count });
+      }
+    });
+    // a mesh goes only if every part of it joins others (a number token's own face keeps it whole)
+    for (let again = true; again;) {
+      again = false;
+      const stay = new Set();
+      for (const b of buckets.values()) if (b.list.length < 2) b.list.forEach(e => stay.add(e.o));
+      for (const b of buckets.values()) {
+        const n = b.list.length;
+        b.list = b.list.filter(e => !stay.has(e.o));
+        if (b.list.length !== n && b.list.length) again = true;
+      }
+    }
+    const M = new THREE.Matrix4(), N = new THREE.Matrix3(), v = new THREE.Vector3(), done = new Set();
+    for (const b of buckets.values()) {
+      if (b.list.length < 2) continue;
+      const verts = b.list.reduce((n, e) => n + e.o.geometry.attributes.position.count, 0);
+      const tris = b.list.reduce((n, e) => n + e.count, 0);
+      const out = {};
+      for (const name of b.names) out[name] = new Float32Array(verts * b.list[0].o.geometry.attributes[name].itemSize);
+      const index = verts > 65535 ? new Uint32Array(tris) : new Uint16Array(tris);
+      let vo = 0, io = 0;
+      for (const { o, start, count } of b.list) {
+        const g = o.geometry, n = g.attributes.position.count;
+        M.multiplyMatrices(inv, o.matrixWorld); N.getNormalMatrix(M);
+        for (const name of b.names) {
+          const at = g.attributes[name], k = at.itemSize, dst = out[name];
+          for (let i = 0; i < n; i++) {
+            if (name === 'position') { v.fromBufferAttribute(at, i).applyMatrix4(M); dst.set([v.x, v.y, v.z], (vo + i) * 3); }
+            else if (name === 'normal') { v.fromBufferAttribute(at, i).applyMatrix3(N).normalize(); dst.set([v.x, v.y, v.z], (vo + i) * 3); }
+            else for (let c = 0; c < k; c++) dst[(vo + i) * k + c] = at.getComponent(i, c);
+          }
+        }
+        const flip = M.determinant() < 0;          // a mirrored piece: keep its triangles facing out
+        for (let t = 0; t < count; t += 3) {
+          const a = start + t, ix = j => (g.index ? g.index.getX(j) : j) + vo;
+          index[io++] = ix(a); index[io++] = ix(flip ? a + 2 : a + 1); index[io++] = ix(flip ? a + 1 : a + 2);
+        }
+        vo += n;
+        done.add(o);
+      }
+      const merged = new THREE.BufferGeometry();
+      for (const name of b.names) merged.setAttribute(name, new THREE.BufferAttribute(out[name], b.list[0].o.geometry.attributes[name].itemSize));
+      merged.setIndex(new THREE.BufferAttribute(index, 1));
+      mergedGeos.push(merged);
+      const m = new THREE.Mesh(merged, b.m);
+      [m.castShadow, m.receiveShadow] = b.shadow;
+      root.add(m);
+    }
+    for (const o of done) o.parent.remove(o);
+  }
+  // Have the graphics card prepare every shader now, not at the moment something first shows up
+  // (the dice at the first roll): preparing one can take a noticeable moment on some computers.
+  function warmUp() {
+    const was = diceGroup.visible, at = dice.map(d => d.body.position.clone());
+    diceGroup.visible = true;
+    dice.forEach(d => d.body.position.set(0, TABLE_Y - 3, 0));   // under the table: drawn, but not seen
+    renderer.render(scene, camera);
+    dice.forEach((d, k) => d.body.position.copy(at[k]));
+    diceGroup.visible = was;
   }
   // the frame, the sea and everything on it grow for the big island
   function setScale(k) {
@@ -1498,10 +1587,19 @@ const Board3D = (() => {
     }
     if (changed) resize();
   }
+  // How sharp to draw: a retina screen's full resolution on a big window is more pixels than many
+  // laptop graphics chips can shade at a steady frame rate, so the canvas keeps to a pixel budget
+  // (a little over 1080p; a phone or a small window still gets its full sharpness).
+  const PIXEL_BUDGET = 2.6e6;
+  function pixelRatio() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    return Math.max(1, Math.min(dpr, Math.sqrt(PIXEL_BUDGET / Math.max(1, W * H))));
+  }
   function resize() {
     if (!api.ok) return;
     const r = canvas.parentElement.getBoundingClientRect();
     W = Math.max(1, r.width); H = Math.max(1, r.height);
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(W, H, false);
     // keep at least 40% of the screen free, even when panels are large on a small screen
     const shrinkY = Math.min(1, (H * 0.6) / Math.max(1, wanted.top + wanted.bottom));
