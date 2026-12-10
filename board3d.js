@@ -8,7 +8,6 @@ const Board3D = (() => {
   let renderer, scene, camera, canvas;
   let islandGroup, pieceGroup, markGroup, fxGroup;
   const dice = [];             // { body, mesh }: the body moves, the mesh inside it turns the faces
-  let waterTex, glintTex;
   let trayGroup, hemiLight, sunLight, fillLight, waterMat, shoreMat;
   let boardScale = 1;         // the frame, sea and boats grow for the big island
   const BIG_SCALE = 1.3;
@@ -139,18 +138,131 @@ const Board3D = (() => {
           g.stroke();
         }
       }),
-      side: new THREE.MeshStandardMaterial({
-        roughness: 1,
-        map: canvasTex(256, (g, s) => {
-          const rng = mulberry(17);
-          g.fillStyle = '#6a4a2f'; g.fillRect(0, 0, s, s);
-          for (let y = 0; y < s; y += 6 + rng() * 10) { g.fillStyle = shade('#6a4a2f', (rng() - 0.5) * 0.4); g.fillRect(0, y, s, 3 + rng() * 6); }
-          speckle(g, s, ['#4f3621', '#82603f', '#5c4129'], 500, 1, 4, 0.5, rng);
-        }),
-      }),
+      side: terrainSide(),
     };
     return TERRAIN_MATS;
   }
+  function terrainSide() {                         // the tiles' edges: layered earth
+    return new THREE.MeshStandardMaterial({
+      roughness: 1,
+      map: canvasTex(256, (g, s) => {
+        const rng = mulberry(17);
+        g.fillStyle = '#6a4a2f'; g.fillRect(0, 0, s, s);
+        for (let y = 0; y < s; y += 6 + rng() * 10) { g.fillStyle = shade('#6a4a2f', (rng() - 0.5) * 0.4); g.fillRect(0, y, s, 3 + rng() * 6); }
+        speckle(g, s, ['#4f3621', '#82603f', '#5c4129'], 500, 1, 4, 0.5, rng);
+      }),
+    });
+  }
+
+  // ------------------------------------------------------------ land tiles modelled low-poly in Blender
+  // tiles.js (by tools/tiles.py) holds each tile as faceted meshes with a colour per triangle: its ground
+  // (with rocks and spires built in), any lava, and where its props stand (ears of wheat, bushes, flowers,
+  // toadstools, stones...), which are drawn as instanced meshes.
+  const TM = typeof TILE_MODELS !== 'undefined' ? TILE_MODELS : null;
+  const PM = typeof PROP_MODELS !== 'undefined' ? PROP_MODELS : null;
+  const TILE_R = 0.935;
+  const tileCache = {}, propGeos = {};
+  const tileMats = [];                             // [material, terrain]: tinted with the seasons
+  const snowU = { value: 0 };
+  function tileVariants(terrain, look) {
+    if (!TM) return [];
+    const pre = (terrain === 'mountains' && look.lava ? 'volcano' : terrain) + '_';
+    return Object.keys(TM).filter(k => k.startsWith(pre)).sort();
+  }
+  // a mesh from tools/tiles.py: every triangle its own three vertices, so each facet keeps its colour
+  function facetGeo(d) {
+    const pos = new Float32Array(d.i.length * 3), col = new Float32Array(d.i.length * 3);
+    const c = new THREE.Color();
+    for (let t = 0; t < d.i.length; t++) {
+      const v = d.i[t] * 3;
+      pos[t * 3] = d.p[v]; pos[t * 3 + 1] = d.p[v + 1]; pos[t * 3 + 2] = d.p[v + 2];
+      c.setHex(d.c[Math.floor(t / 3)], THREE.SRGBColorSpace);
+      col[t * 3] = c.r; col[t * 3 + 1] = c.g; col[t * 3 + 2] = c.b;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();                      // unshared vertices: these are the facets' own normals
+    return g;
+  }
+  function propGeo(kind) { return propGeos[kind] || (propGeos[kind] = facetGeo(PM[kind])); }
+  function tileModel(key) {
+    if (tileCache[key]) return tileCache[key];
+    const d = TM[key], ground = facetGeo(d.ground);
+    // a skirt from the rim down into the tile's body, so no gap shows from the side
+    const r = d.rim, n = r.length / 3, side = [];
+    for (let k = 0; k < n; k++) {
+      const a = k * 3, b = ((k + 1) % n) * 3;
+      side.push(r[a], r[a + 1], r[a + 2], r[a], -0.03, r[a + 2], r[b], r[b + 1], r[b + 2],
+        r[b], r[b + 1], r[b + 2], r[a], -0.03, r[a + 2], r[b], -0.03, r[b + 2]);
+    }
+    const skirt = new THREE.BufferGeometry();
+    skirt.setAttribute('position', new THREE.Float32BufferAttribute(side, 3));
+    skirt.computeVertexNormals();
+    return (tileCache[key] = { key, d, ground, skirt, lava: d.lava ? facetGeo(d.lava) : null, tall: d.tall });
+  }
+  // a material for faceted things on a tile: vertex colours, tinted with the season, and snow settling
+  // on whatever faces up (in patches, more of it higher up)
+  function tileMaterial(terrain, snowy = true) {
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
+    if (snowy) m.onBeforeCompile = sh => {
+      sh.uniforms.uSnow = snowU;
+      sh.vertexShader = 'varying vec3 vSnowP;\nvarying float vUp;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        {
+          vec4 wp = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            wp = instanceMatrix * wp;
+          #endif
+          wp = modelMatrix * wp;
+          vSnowP = wp.xyz;
+          vec3 nn = objectNormal;
+          #ifdef USE_INSTANCING
+            nn = mat3(instanceMatrix) * nn;
+          #endif
+          vUp = normalize(mat3(modelMatrix) * nn).y;
+        }`);
+      sh.fragmentShader = 'uniform float uSnow;\nvarying vec3 vSnowP;\nvarying float vUp;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec2 q = vSnowP.xz * 6.0;
+          float pat = 0.5 + 0.25 * sin(q.x * 2.3 + sin(q.y * 1.7) * 2.0) + 0.25 * sin(q.y * 2.9 + sin(q.x * 1.3) * 2.0);
+          // drifts on flat ground (about half of it), deep snow higher up, none on steep sides
+          float s = uSnow * smoothstep(0.58, 0.72, vUp * 0.5 + pat * 0.6 - 0.25 + max(0.0, vSnowP.y - 0.3) * 1.6) * smoothstep(0.35, 0.6, vUp);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98), clamp(s, 0.0, 0.88));
+        }`);
+    };
+    tileMats.push([m, terrain]);
+    return m;
+  }
+  // everything on a tile, in the tile's own (unturned) space: ground, lava and props
+  function tileLand(model, terrain, side) {
+    const g = new THREE.Group(), d = model.d, snowy = terrain !== 'desert';
+    const ground = mesh(model.ground, tileMaterial(terrain, snowy));
+    ground.castShadow = model.tall;
+    g.add(ground, mesh(model.skirt, side, 0, 0, 0, false));
+    if (model.lava) {
+      const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: new THREE.Color('#ff4a0a'), emissiveIntensity: 0.9, flatShading: true });
+      m.userData.lava = true; tileMats.push([m, null]);
+      g.add(mesh(model.lava, m, 0, 0, 0, false));
+    }
+    if (PM) {
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
+      const pm = tileMaterial(terrain, snowy);
+      for (const [kind, list] of Object.entries(d.props)) {
+        if (!PM[kind]) continue;
+        const im = new THREE.InstancedMesh(propGeo(kind), pm, list.length);
+        list.forEach(([x, y, z, turn, size, col], i) => {
+          m4.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, turn), new THREE.Vector3(size, size, size));
+          im.setMatrixAt(i, m4);
+          im.setColorAt(i, c.setHex(col, THREE.SRGBColorSpace));
+        });
+        im.castShadow = kind !== 'tuft' && kind !== 'flower'; im.receiveShadow = true;
+        g.add(im);
+      }
+    }
+    return g;
+  }
+  // how high the ground is under the number token
+  function tileHeight(model) { return model ? model.d.pad : 0; }
 
   // a round token (number or harbour) with its top face drawn on a canvas
   function tokenTexture(draw) {
@@ -304,15 +416,95 @@ const Board3D = (() => {
     }
     return s;
   }
-  function paintWater(g, s, colors) {
-    const rng = mulberry(21);
-    g.fillStyle = colors[0]; g.fillRect(0, 0, s, s);
-    speckle(g, s, colors.slice(1), 500, 8, 30, 0.35, rng);
-    g.strokeStyle = 'rgba(210,240,255,0.35)';
-    for (let i = 0; i < 160; i++) {
-      const x = rng() * s, y = rng() * s, w = 8 + rng() * 22;
-      g.lineWidth = 1 + rng() * 1.5; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y - 3, x + w, y); g.stroke();
+  // ------------------------------------------------------------ the sea
+  // Low-poly water: a grid of flat facets whose corners rise and fall in a few crossing trains of waves
+  // (worked out on the graphics card), so the facets tilt and catch the light as they move. Calm at
+  // the beaches, light shallows round the land, deeper blue further out, and a ring of white foam
+  // cells along the shore that come and go; white crests out at sea when it blows.
+  const SEA_STEP = 0.17;
+  const seaU = { uTime: { value: 0 }, uAmp: { value: 0.02 }, uFoam: { value: 0.4 } };
+  const WAVES = [[1, 0.25, 4.2, 1.3, 0.45], [-0.45, 1, 5.6, 1.6, 0.32], [0.7, -0.75, 7.4, 2.0, 0.23]];
+  let seaMesh = null;
+  function seaGeometry() {
+    const R = FRAME_IN + 0.3, A = R * Math.cos(Math.PI / 6), n = Math.ceil(2 * R / SEA_STEP);
+    // the frame's corners point along x, so its sides face 30°, 90° and 150°
+    const inside = (x, z) => [30, 90, 150].every(b => Math.abs(x * Math.cos(b * Math.PI / 180) + z * Math.sin(b * Math.PI / 180)) <= A + 1e-6);
+    const rng = mulberry(5), jit = [];
+    for (let k = 0; k < (n + 1) * (n + 1) * 2; k++) jit.push((rng() - 0.5) * SEA_STEP * 0.5);
+    const P = (i, j) => {                          // the grid's corners, nudged so the facets aren't all alike
+      const k = (i * (n + 1) + j) * 2, edge = i === 0 || j === 0 || i === n || j === n;
+      return [-R + i * SEA_STEP + (edge ? 0 : jit[k]), -R + j * SEA_STEP + (edge ? 0 : jit[k + 1])];
+    };
+    const pos = [], rnd = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x0 = -R + i * SEA_STEP, z0 = -R + j * SEA_STEP, x1 = x0 + SEA_STEP, z1 = z0 + SEA_STEP;
+      if (!inside(x0, z0) && !inside(x1, z0) && !inside(x0, z1) && !inside(x1, z1)) continue;
+      const a = P(i, j), b = P(i + 1, j), c = P(i, j + 1), d = P(i + 1, j + 1);
+      const tris = (i + j) % 2 ? [[a, c, b], [b, c, d]] : [[a, c, d], [a, d, b]];
+      for (const tri of tris) {
+        const r = rng();
+        for (const [x, z] of tri) { pos.push(x, 0, z); rnd.push(r); }
+      }
     }
+    const g = new THREE.BufferGeometry(), N = pos.length / 3;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(1), 3));
+    g.setAttribute('shore', new THREE.Float32BufferAttribute(new Float32Array(N).fill(1), 1));
+    g.setAttribute('foam', new THREE.Float32BufferAttribute(new Float32Array(N), 1));
+    g.setAttribute('rnd', new THREE.Float32BufferAttribute(rnd, 1));
+    return g;
+  }
+  function seaMaterial() {
+    const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.32, metalness: 0.05, vertexColors: true, flatShading: true });
+    const sum = WAVES.map(([dx, dz, k, w, a]) => {
+      const l = Math.hypot(dx, dz);
+      return `ph = dot(vec2(${(dx / l).toFixed(3)}, ${(dz / l).toFixed(3)}), wp) * ${k.toFixed(2)} + uTime * ${w.toFixed(2)};
+        wh += ${a.toFixed(3)} * sin(ph);`;
+    }).join('\n');
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, seaU);
+      sh.vertexShader = 'attribute float shore;\nattribute float foam;\nattribute float rnd;\nuniform float uTime;\nuniform float uAmp;\nvarying float vCrest;\nvarying float vFoam;\nvarying float vRnd;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', `
+          vec2 wp = position.xz; float wh = 0.0, ph;
+          ${sum}
+          vec3 transformed = vec3(position); transformed.y += wh * uAmp * shore;
+          vCrest = wh * shore; vFoam = foam; vRnd = rnd;`);
+      sh.fragmentShader = 'uniform float uFoam;\nuniform float uTime;\nvarying float vCrest;\nvarying float vFoam;\nvarying float vRnd;\n' + sh.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float lap = 0.55 + 0.45 * sin(uTime * 1.4 - vRnd * 6.2831);          // each cell of surf comes and goes
+          float surf = step(vRnd * 0.85 + 0.15, vFoam * lap);
+          float crest = step(0.86, vCrest) * step(vRnd, uFoam);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.98, 1.0), max(surf, crest) * 0.92);`);
+    };
+    return m;
+  }
+  // after the island is laid out: calm, light shallows near the land, deeper colour further out,
+  // and foam along the shore. Colours go per facet, so the water reads as cells.
+  function shapeSea() {
+    if (!seaMesh) return;
+    const g = seaMesh.geometry, pos = g.attributes.position, col = g.attributes.color, shore = g.attributes.shore, foam = g.attributes.foam, rnd = g.attributes.rnd;
+    const look = THEME_LOOK[applyTheme.cur] || THEME_LOOK.classic;
+    const deep = new THREE.Color(look.water[0]), shallow = new THREE.Color(look.water[2]).lerp(new THREE.Color('#9fe6f0'), 0.45), c = new THREE.Color();
+    const hexes = GEO.hexes;
+    const dist = (x, z) => {
+      let d = Infinity;
+      for (const h of hexes) { const dd = (x - h.x) * (x - h.x) + (z - h.z) * (z - h.z); if (dd < d) d = dd; }
+      return Math.sqrt(d);
+    };
+    for (let k = 0; k < pos.count; k++) {
+      const s = Math.min(1, Math.max(0, (dist(pos.getX(k) * boardScale, pos.getZ(k) * boardScale) - 1.2) / 0.8));
+      shore.setX(k, s * s * (3 - 2 * s));
+    }
+    for (let k = 0; k < pos.count; k += 3) {
+      const x = (pos.getX(k) + pos.getX(k + 1) + pos.getX(k + 2)) / 3 * boardScale, z = (pos.getZ(k) + pos.getZ(k + 1) + pos.getZ(k + 2)) / 3 * boardScale;
+      const d = dist(x, z), r = rnd.getX(k);
+      const e = Math.min(1, Math.max(0, (d - 1.1 + (r - 0.5) * 0.35) / 1.5));   // ragged edge between shallow and deep
+      c.copy(shallow).lerp(deep, e * e * (3 - 2 * e)).multiplyScalar(0.94 + r * 0.12);
+      const f = Math.min(1, Math.max(0, 1 - (d - 1.1) / 0.32));
+      for (let v = 0; v < 3; v++) { col.setXYZ(k + v, c.r, c.g, c.b); foam.setX(k + v, f); }
+    }
+    shore.needsUpdate = true; col.needsUpdate = true; foam.needsUpdate = true;
   }
   // The frame as a joiner would make it: six boards mitred at the corners, each with its grain
   // running along its length, on a plinth whose grain runs round the sides. Each board takes a
@@ -363,27 +555,11 @@ const Board3D = (() => {
       const rim = mesh(rimGeo, walnut, 0, 0, 0);
       trayGroup.add(rim);
     }
-    waterTex = canvasTex(512, (g, s) => paintWater(g, s, THEME_LOOK.classic.water), 3);
-    waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.22, metalness: 0.15 });
-    const water = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), waterMat);
-    water.rotation.x = -Math.PI / 2;
-    water.position.y = SEA_Y;
-    water.receiveShadow = true;
-    trayGroup.add(water);
-    // sunlight glinting on the waves: a second, see-through layer drifting the other way
-    glintTex = canvasTex(512, (g, s) => {
-      const rng = mulberry(77);
-      g.strokeStyle = 'rgba(255,244,214,0.9)';
-      for (let i = 0; i < 120; i++) {
-        const x = rng() * s, y = rng() * s, w = 6 + rng() * 18;
-        g.globalAlpha = 0.25 + rng() * 0.6;
-        g.lineWidth = 0.8 + rng() * 1.4; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y + 2, x + w, y); g.stroke();
-      }
-    }, 2);
-    const glint = new THREE.Mesh(new THREE.CircleGeometry(FRAME_IN + 0.02, 6), new THREE.MeshBasicMaterial({ map: glintTex, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
-    glint.rotation.x = -Math.PI / 2;
-    glint.position.y = SEA_Y + 0.003;
-    trayGroup.add(glint);
+    waterMat = seaMaterial();
+    seaMesh = new THREE.Mesh(seaGeometry(), waterMat);
+    seaMesh.position.y = SEA_Y;
+    seaMesh.receiveShadow = true;
+    trayGroup.add(seaMesh);
   }
 
   // ------------------------------------------------------------ island
@@ -397,7 +573,9 @@ const Board3D = (() => {
     setScale(GEO.big ? BIG_SCALE : 1);
     applyTheme(theme);
     const tm = terrainMats();
-    const tileGeo = new THREE.ExtrudeGeometry(hexShape(0.935, false), { depth: TOP - 0.06, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 });
+    const tileGeo = new THREE.ExtrudeGeometry(hexShape(TILE_R, false), { depth: TOP - 0.06, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 });
+    const noLid = new THREE.MeshBasicMaterial({ visible: false });   // a sculpted surface takes the lid's place
+    tileMats.length = 0;
     tileGeo.rotateX(-Math.PI / 2);
     tileGeo.translate(0, 0.03, 0);
     // a sandy shore under the island
@@ -406,35 +584,49 @@ const Board3D = (() => {
     life.vents = [];
     GEO.hexes.forEach(h => {
       const t = S.tiles[h.id];
-      const tile = mesh(tileGeo, [tm[t.terrain], tm.side], h.x, 0, h.z);
+      const vr = mulberry(S.seed + h.id), rot = Math.floor(vr() * 6) * Math.PI / 3;   // vary the look
+      const vars = tileVariants(t.terrain, look), model = vars.length ? tileModel(vars[Math.floor(vr() * vars.length)]) : null;
+      const top = tm[t.terrain];
+      const tile = mesh(tileGeo, [model ? noLid : top, tm.side], h.x, 0, h.z);
       tile.userData.hex = h.id;
-      tile.rotation.y = (Math.floor(mulberry(S.seed + h.id)() * 6)) * Math.PI / 3; // vary the texture
+      tile.rotation.y = rot;
       islandGroup.add(tile); tileMeshes.push(tile);
-      const deco = scenery(t.terrain, mulberry(S.seed * 7 + h.id * 131), look);
+      if (model) {
+        const land = tileLand(model, t.terrain, tm.side);
+        land.position.y = TOP;
+        tile.add(land);
+      }
+      const srng = mulberry(S.seed * 7 + h.id * 131);
+      const deco = model ? tileScenery(t.terrain, srng, look, model, rot) : scenery(t.terrain, srng, look);
       deco.position.set(h.x, TOP, h.z);
       islandGroup.add(deco);
       if (deco.userData.vent) life.vents.push({ at: deco.userData.vent.clone().add(deco.position), next: performance.now() + Math.random() * 2000 });
       if (t.num) {
-        const tok = mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.035, 40), [mat('#cdb487', { flatShading: false }), new THREE.MeshStandardMaterial({ map: numberTex(t.num), roughness: 0.7 }), mat('#cdb487')], h.x, TOP + 0.018, h.z);
+        const tok = mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.035, 40), [mat('#cdb487', { flatShading: false }), new THREE.MeshStandardMaterial({ map: numberTex(t.num), roughness: 0.7 }), mat('#cdb487')], h.x, TOP + 0.018 + tileHeight(model), h.z);
         tok.rotation.y = Math.PI / 2;
         islandGroup.add(tok);
       }
     });
     S.harbors.forEach(hb => islandGroup.add(harbor(hb)));
-    // surf lapping at the shore: two bands of foam that take turns
-    life.foam = [[1.2, .0045], [1.29, .0035]].map(([R, y]) => {
+    // surf lapping at the shore: two bands of foam that take turns (the low-poly sea has its own)
+    life.foam = seaMesh ? [] : [[1.2, .0045], [1.29, .0035]].map(([R, y]) => {
       const m = new THREE.Mesh(hexShapeGeo(R, SEA_Y + y), new THREE.MeshBasicMaterial({ color: look.foam, transparent: true, opacity: .4, depthFunc: THREE.LessDepth }));
       islandGroup.add(m);
       return m;
     });
     // snow: a patchy white layer over the land (not the desert), faded in during winter
-    const snowy = look.snow ? GEO.hexes.filter(h => S.tiles[h.id].terrain !== 'desert') : [];
+    const snowy = look.snow && !TM ? GEO.hexes.filter(h => S.tiles[h.id].terrain !== 'desert') : [];   // sculpted tiles take snow in their own material
     life.snow = snowy.length ? new THREE.Mesh(hexShapeGeo(0.95, TOP + 0.003, snowy, true), snowMat()) : null;
     if (life.snow) { life.snow.receiveShadow = true; life.snow.renderOrder = -2; islandGroup.add(life.snow); }
-    // things that move: trees in the wind, grazing sheep
-    life.sway = []; life.sheep = [];
-    islandGroup.traverse(o => { if (o.userData.sway !== undefined) life.sway.push(o); if (o.userData.sheep !== undefined) life.sheep.push(o); });
+    // things that move: trees in the wind, grazing sheep, windmill sails
+    life.sway = []; life.sheep = []; life.mills = [];
+    islandGroup.traverse(o => {
+      if (o.userData.sway !== undefined) life.sway.push(o);
+      if (o.userData.sheep !== undefined) life.sheep.push(o);
+      if (o.userData.mill !== undefined) life.mills.push(o);
+    });
     mergeStill(islandGroup);
+    shapeSea();
     worldSnap = true;                              // a new island starts in its season straight away
     setWorld(world);
     warmUp();
@@ -574,41 +766,175 @@ const Board3D = (() => {
   const G = {}; // shared geometries
   function geo(name, make) { return G[name] || (G[name] = make()); }
 
+
+  // ------------------------------------------------------------ trees, animals and things on the land
+  // The trees modelled in Blender (trees.js, by tools/trees.py): occlusion baked into vertex colours,
+  // which the leaf colour of the season multiplies.
+  const TREES = typeof TREE_MODELS !== 'undefined' ? TREE_MODELS : null;
+  const treeGeos = {};
+  function treeGeo(kind, i, part) {
+    const k = kind + i + part;
+    if (!treeGeos[k]) {
+      const d = TREES[kind][i][part], g = new THREE.BufferGeometry(), c = [];
+      for (const v of d.c) c.push(v / 255, v / 255, v / 255);
+      g.setAttribute('position', new THREE.Float32BufferAttribute(d.p, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+      g.setIndex(d.i);
+      treeGeos[k] = g.toNonIndexed();
+      treeGeos[k].computeVertexNormals();
+    }
+    return treeGeos[k];
+  }
+  // a tree for the island's look: a leaning palm, a pine, a spruce or a broad-leaved tree
+  function makeTree(rng, look, pick) {
+    const s = 0.8 + rng() * 0.55, tree = new THREE.Group();
+    if (TREES) {
+      const kind = look.trees === 'palm' ? 'palm' : look.trees === 'pine' ? 'pine' : rng() < 0.68 ? 'spruce' : 'broad';
+      const i = Math.floor(rng() * TREES[kind].length), vc = { vertexColors: true };
+      const green = kind === 'palm' ? pick(['#4f9a36', '#5aa83c', '#46902f']) : kind === 'broad' ? pick(['#6aa040', '#78a846', '#5c9436'])
+        : pick(['#3a6a32', '#41763a', '#335f2e', '#467a38']);
+      tree.add(mesh(treeGeo(kind, i, 'trunk'), mat(kind === 'palm' ? '#9a7a52' : '#76553a', vc)));
+      tree.add(mesh(treeGeo(kind, i, 'leaf'), leaf(green, kind === 'broad' ? 'broad' : kind === 'palm' ? 'palm' : 'conifer', vc)));
+      tree.scale.setScalar(0.8 + rng() * 0.4); tree.rotation.y = rng() * 6; tree.userData.sway = rng() * 6;
+      return tree;
+    }
+    if (look.trees === 'palm') {
+      // a palm: a leaning, ringed trunk and a crown of drooping fronds
+      const lean = 0.25 + rng() * 0.2;
+      for (let k = 0; k < 4; k++) {
+        const seg = mesh(geo('palmseg', () => new THREE.CylinderGeometry(0.012, 0.016, 0.06, 5)), mat(k % 2 ? '#8a6a44' : '#7a5c3a'), Math.sin(lean) * k * 0.055, 0.03 + k * 0.055, 0);
+        seg.rotation.z = -lean; tree.add(seg);
+      }
+      const top = new THREE.Vector3(Math.sin(lean) * 0.22, 0.23, 0);
+      for (let k = 0; k < 6; k++) {
+        const f = mesh(geo('frond', () => new THREE.ConeGeometry(0.035, 0.17, 4).rotateZ(Math.PI / 2).translate(0.085, 0, 0).scale(1, 0.25, 1)),
+          leaf(pick(['#3f8a2e', '#4d9a35', '#367a28']), 'palm'), top.x, top.y, top.z);
+        f.rotation.set(0, k * Math.PI / 3 + rng() * 0.4, -0.45 - rng() * 0.2);
+        tree.add(f);
+      }
+      tree.add(mesh(geo('coco', () => new THREE.IcosahedronGeometry(0.014, 0)), mat('#5a4022'), top.x, top.y - 0.012, 0.012));
+    } else {
+      tree.add(mesh(geo('trunk', () => new THREE.CylinderGeometry(0.016, 0.024, 0.08, 5)), mat('#5a3b22'), 0, 0.04, 0));
+      if (look.trees === 'pine' || rng() < 0.75) {
+        const c = pick(look.trees === 'pine' ? ['#24481f', '#1f3f22', '#2a4a2a', '#2d5a27'] : ['#2d5a27', '#356b2c', '#24481f', '#3d7432', '#2a5030']);
+        const tall = look.trees === 'pine' ? 1.25 : 1;
+        tree.add(mesh(geo('cone1', () => new THREE.ConeGeometry(0.085, 0.15, 7)), leaf(c, 'conifer'), 0, 0.13, 0));
+        const top = mesh(geo('cone2', () => new THREE.ConeGeometry(0.065, 0.13, 7)), leaf(shade(c, 0.06), 'conifer'), 0, 0.21 * tall, 0);
+        top.scale.y = tall; tree.add(top);
+      } else {
+        tree.add(mesh(geo('crown', () => new THREE.IcosahedronGeometry(0.075, 0)), leaf(pick(['#4c7d34', '#5b8a3a', '#3f6e2d']), 'broad'), 0, 0.14, 0));
+      }
+    }
+    tree.scale.setScalar(s); tree.rotation.y = rng() * 6; tree.userData.sway = rng() * 6;
+    return tree;
+  }
+  // a sheep (now and then a black one); it faces +x. The head and legs are kept so it can graze and walk.
+  function makeSheep(rng) {
+    const sheep = new THREE.Group(), black = rng() < 0.15;
+    const body = mesh(geo('wool', () => new THREE.IcosahedronGeometry(0.045, 1)), mat(black ? '#3a3532' : '#f1ede2'), 0, 0.055, 0);
+    body.scale.set(1.45, 1, 1.05); sheep.add(body);
+    const head = mesh(geo('head', () => new THREE.IcosahedronGeometry(0.022, 0)), mat('#2c2824'), 0.068, 0.07, 0);
+    sheep.add(head);
+    const legs = [[0.035, 0.02], [0.035, -0.02], [-0.035, 0.02], [-0.035, -0.02]].map(([lx, lz]) => {
+      const leg = mesh(geo('leg', () => new THREE.CylinderGeometry(0.007, 0.007, 0.03, 4).translate(0, -0.015, 0)), mat('#2c2824'), lx, 0.03, lz);
+      sheep.add(leg); return leg;
+    });
+    sheep.rotation.y = rng() * 6; sheep.userData.sheep = rng() * 6;
+    sheep.userData.parts = { body, head, legs };
+    return sheep;
+  }
+  // how high the ground is at (x, z) on a tile, in its own space (a coarse grid from tools/tiles.py)
+  function groundAt(model, x, z) {
+    const hg = model.d.hg, n = 25, f = v => Math.min(n - 1.001, Math.max(0, (v + 0.94) / 1.88 * (n - 1)));
+    const fx = f(x), fz = f(z), i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, o = j * n + i;
+    return ((hg[o] * (1 - u) + hg[o + 1] * u) * (1 - v) + (hg[o + n] * (1 - u) + hg[o + n + 1] * u) * v) / 1000;
+  }
+  // a sheep's day: graze a while, amble to a new patch near its spot, graze again
+  function stepSheep(sh, dt, t) {
+    const u = sh.userData, w = u.walk, p = u.parts;
+    if (!w) { sh.rotation.y += Math.sin(t * 0.35 + u.sheep) * 0.0025; return; }
+    w.timer -= dt;
+    if (w.state === 'graze') {
+      p.head.position.y += ((0.042 + Math.sin(t * 3 + u.sheep) * 0.003) - p.head.position.y) * Math.min(1, dt * 4);   // head down, nibbling
+      p.legs.forEach(l => { l.rotation.z *= 0.8; });
+      if (w.timer <= 0) {
+        const a = w.rng() * Math.PI * 2, r = 0.02 + w.rng() * 0.07;
+        w.tx = w.home[0] + Math.cos(a) * r; w.tz = w.home[1] + Math.sin(a) * r;
+        w.state = 'walk';
+      }
+    } else {
+      const dx = w.tx - sh.position.x, dz = w.tz - sh.position.z, d = Math.hypot(dx, dz);
+      let turn = -Math.atan2(dz, dx) - sh.rotation.y;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      sh.rotation.y += turn * Math.min(1, dt * 3);
+      p.head.position.y += (0.072 - p.head.position.y) * Math.min(1, dt * 5);
+      if (Math.abs(turn) < 0.6) {
+        const step = Math.min(d, 0.028 * dt);
+        sh.position.x += dx / d * step; sh.position.z += dz / d * step;
+        const swing = Math.sin(t * 14 + u.sheep) * 0.5;
+        p.legs.forEach((l, k) => { l.rotation.z = (k === 0 || k === 3 ? swing : -swing); });
+        p.body.position.y = 0.055 + Math.abs(Math.sin(t * 14 + u.sheep)) * 0.004;
+      }
+      if (d < 0.004) { w.state = 'graze'; w.timer = 2 + w.rng() * 6; p.body.position.y = 0.055; }
+    }
+    sh.position.y = groundAt(w.model, sh.position.x, sh.position.z);
+  }
+  function makeKiln(rng) {
+    const kiln = new THREE.Group();
+    kiln.add(mesh(geo('kiln', () => new THREE.CylinderGeometry(0.06, 0.075, 0.11, 10)), mat('#8a3f28'), 0, 0.055, 0));
+    kiln.add(mesh(geo('kilntop', () => new THREE.CylinderGeometry(0.02, 0.06, 0.05, 10)), mat('#6d3020'), 0, 0.135, 0));
+    for (let k = 0; k < 6; k++) kiln.add(mesh(geo('brick', () => new THREE.BoxGeometry(0.04, 0.02, 0.02)), mat('#b4472c'), 0.1 + (k % 3) * 0.045 - (k > 2 ? 0.02 : 0), 0.01 + (k > 2 ? 0.02 : 0), 0.02));
+    kiln.rotation.y = rng() * 6;
+    return kiln;
+  }
+  function makeCactus(rng) {
+    const c = new THREE.Group();
+    if (PM) {                                       // the one modelled in Blender, flower and all
+      c.add(mesh(propGeo('cactus'), mat('#ffffff', { vertexColors: true })));
+      c.scale.setScalar(1.1 + rng() * 0.4); c.rotation.y = rng() * 6;
+      return c;
+    }
+    c.add(mesh(geo('cactus', () => new THREE.CylinderGeometry(0.018, 0.02, 0.12, 7)), mat('#4f7a3a'), 0, 0.06, 0));
+    c.add(mesh(geo('arm', () => new THREE.CylinderGeometry(0.012, 0.012, 0.05, 6)), mat('#4f7a3a'), 0.025, 0.08, 0));
+    c.rotation.y = rng() * 6;
+    return c;
+  }
+  // What stands on a tile and moves, or depends on the island's look: trees, sheep, a kiln, cacti. The
+  // model names the spots for them (x, ground height, z, in the tile's own space); the group is turned
+  // with the tile.
+  function tileScenery(terrain, rng, look, model, rot) {
+    const g = new THREE.Group(), pick = a => a[Math.floor(rng() * a.length)], d = model.d;
+    g.rotation.y = rot;
+    const c = Math.cos(rot), s = Math.sin(rot);
+    const spotsOf = () => (d.spots || []).slice().sort(() => rng() - 0.5);
+    const put = (o, [x, y, z], sink = 0) => { o.position.set(x, y - sink, z); g.add(o); return o; };
+    if (terrain === 'forest') {
+      const palm = look.trees === 'palm';
+      (d.trees || []).filter((p, i) => !palm || i % 2 === 0).forEach(p => put(makeTree(rng, look, pick), p, 0.004));
+    } else if (terrain === 'pasture') {
+      spotsOf().slice(0, 5 + Math.floor(rng() * 3)).forEach(p => {
+        const sh = put(makeSheep(rng), p);
+        sh.userData.walk = { model, home: [p[0], p[2]], state: 'graze', timer: rng() * 5, rng: mulberry(Math.floor(rng() * 1e9)), tx: p[0], tz: p[2] };
+      });
+    } else if (terrain === 'hills') {
+      const sp = spotsOf();
+      if (sp[0]) put(makeKiln(rng), sp[0]);
+    } else if (terrain === 'desert') {
+      spotsOf().slice(0, 4).forEach(p => put(makeCactus(rng), p, 0.004));
+    }
+    if (d.vent) {                               // smoke from the crater
+      const [x, h, z] = d.vent;
+      g.userData.vent = new THREE.Vector3(x * c + z * s, h + 0.02, -x * s + z * c);
+    }
+    return g;
+  }
   function scenery(terrain, rng, look = THEME_LOOK.classic) {
     const g = new THREE.Group();
     const pick = a => a[Math.floor(rng() * a.length)];
     if (terrain === 'forest') {
       for (const [x, z] of spots(rng, look.trees === 'palm' ? 9 : 13, 0.36, 0.7, look.trees === 'palm' ? 0.17 : 0.13)) {
-        const s = 0.8 + rng() * 0.55, tree = new THREE.Group();
-        if (look.trees === 'palm') {
-          // a palm: a leaning, ringed trunk and a crown of drooping fronds
-          const lean = 0.25 + rng() * 0.2;
-          for (let k = 0; k < 4; k++) {
-            const seg = mesh(geo('palmseg', () => new THREE.CylinderGeometry(0.012, 0.016, 0.06, 5)), mat(k % 2 ? '#8a6a44' : '#7a5c3a'), Math.sin(lean) * k * 0.055, 0.03 + k * 0.055, 0);
-            seg.rotation.z = -lean; tree.add(seg);
-          }
-          const top = new THREE.Vector3(Math.sin(lean) * 0.22, 0.23, 0);
-          for (let k = 0; k < 6; k++) {
-            const f = mesh(geo('frond', () => new THREE.ConeGeometry(0.035, 0.17, 4).rotateZ(Math.PI / 2).translate(0.085, 0, 0).scale(1, 0.25, 1)),
-              leaf(pick(['#3f8a2e', '#4d9a35', '#367a28']), 'palm'), top.x, top.y, top.z);
-            f.rotation.set(0, k * Math.PI / 3 + rng() * 0.4, -0.45 - rng() * 0.2);
-            tree.add(f);
-          }
-          tree.add(mesh(geo('coco', () => new THREE.IcosahedronGeometry(0.014, 0)), mat('#5a4022'), top.x, top.y - 0.012, 0.012));
-        } else {
-          tree.add(mesh(geo('trunk', () => new THREE.CylinderGeometry(0.016, 0.024, 0.08, 5)), mat('#5a3b22'), 0, 0.04, 0));
-          if (look.trees === 'pine' || rng() < 0.75) {
-            const c = pick(look.trees === 'pine' ? ['#24481f', '#1f3f22', '#2a4a2a', '#2d5a27'] : ['#2d5a27', '#356b2c', '#24481f', '#3d7432', '#2a5030']);
-            const tall = look.trees === 'pine' ? 1.25 : 1;
-            tree.add(mesh(geo('cone1', () => new THREE.ConeGeometry(0.085, 0.15, 7)), leaf(c, 'conifer'), 0, 0.13, 0));
-            const top = mesh(geo('cone2', () => new THREE.ConeGeometry(0.065, 0.13, 7)), leaf(shade(c, 0.06), 'conifer'), 0, 0.21 * tall, 0);
-            top.scale.y = tall; tree.add(top);
-          } else {
-            tree.add(mesh(geo('crown', () => new THREE.IcosahedronGeometry(0.075, 0)), leaf(pick(['#4c7d34', '#5b8a3a', '#3f6e2d']), 'broad'), 0, 0.14, 0));
-          }
-        }
-        tree.scale.setScalar(s); tree.position.set(x, 0, z); tree.rotation.y = rng() * 6; tree.userData.sway = rng() * 6;
-        g.add(tree);
+        const tree = makeTree(rng, look, pick);
+        tree.position.set(x, 0, z); g.add(tree);
       }
     } else if (terrain === 'pasture') {
       for (const [x, z] of spots(rng, 4, 0.4, 0.68, 0.18)) {
@@ -845,7 +1171,7 @@ const Board3D = (() => {
   // Waves glinting, surf at the shore, trees in the wind, cloud shadows drifting over the island,
   // gulls, boats sailing round, smoke from the chimneys. All of it light enough for a phone.
   const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const life = { foam: [], sway: [], sheep: [], chimneys: [], vents: [], snow: null, clouds: null, gulls: [], boats: [], smoke: [], rings: [], cloudTex: null, shake: 0 };
+  const life = { foam: [], sway: [], sheep: [], mills: [], chimneys: [], vents: [], snow: null, clouds: null, gulls: [], boats: [], smoke: [], rings: [], cloudTex: null, shake: 0 };
   let smokeTex = null;
   function softDot(size, inner, outer) {
     return canvasTex(size, (g, s) => {
@@ -938,7 +1264,6 @@ const Board3D = (() => {
   function stepLife(now, dt) {
     const t = now / 1000;
     const waves = wCur.waves, wind = wCur.wind, bad = Math.min(1, Math.max(0, (waves - 1.3) / 1.5));   // bad: how stormy
-    if (glintTex) { glintTex.offset.x -= dt * 0.017 * waves; glintTex.offset.y += dt * 0.011 * waves; }
     if (life.cloudTex) { life.cloudTex.offset.x += dt * 0.006; life.cloudTex.offset.y += dt * 0.0025; }
     life.foam.forEach((f, k) => { f.material.opacity = Math.min(0.6, (0.16 + 0.3 * Math.max(0, Math.sin(t * (1.15 + bad) + k * Math.PI))) * (0.7 + 0.3 * waves)); });
     for (const tr of life.sway) {
@@ -946,7 +1271,7 @@ const Board3D = (() => {
       tr.rotation.z = (Math.sin(t * (1.7 + bad) + p) * 0.045 + Math.sin(t * 0.6 + p * 2) * 0.02) * wind + bad * 0.05;
       tr.rotation.x = Math.sin(t * 1.3 + p * 1.5) * 0.03 * wind;
     }
-    for (const sh of life.sheep) sh.rotation.y += Math.sin(t * 0.35 + sh.userData.sheep) * 0.0025;
+    for (const sh of life.sheep) stepSheep(sh, Math.min(dt, 0.1), t);
     for (const g of life.gulls) {
       const u = g.userData;
       u.a += u.speed * dt;
@@ -1040,10 +1365,10 @@ const Board3D = (() => {
     volcanic: { water: ['#22485f', '#1c3c50', '#2c5872', '#244d65'], sand: '#4a4440', side: '#6e625c', foam: '#dfe8ec', trees: 'mixed', snow: true, lava: true },
   };
   const SEASON_LOOK = {
-    spring: { sun: '#fff0d8', sunI: 2.75, hemi: '#f2f0dc', hemiI: 0.9, tint: { forest: '#eaffe0', pasture: '#e4ffd0', fields: '#a8dc78', hills: '#f4ffe8' }, broad: ['#7cc04a', 0.35], conifer: null, crop: ['#86bf52', 0.7], snow: 0 },
+    spring: { sun: '#fff0d8', sunI: 2.75, hemi: '#f2f0dc', hemiI: 0.9, tint: { forest: '#eaffe0', pasture: '#e4ffd0', fields: '#f4f8dc', hills: '#f4ffe8' }, broad: ['#7cc04a', 0.35], conifer: null, crop: ['#86bf52', 0.7], snow: 0 },
     summer: { sun: '#ffd7a3', sunI: 2.85, hemi: '#ffe6c4', hemiI: 0.85, tint: {}, broad: null, conifer: null, snow: 0 },
-    autumn: { sun: '#ffbe7a', sunI: 2.6, hemi: '#ffd8ac', hemiI: 0.82, tint: { forest: '#f0d8b0', pasture: '#f2dc9c', hills: '#fff0e0' }, broad: 'autumn', conifer: null, snow: 0 },
-    winter: { sun: '#e6eeff', sunI: 2.35, hemi: '#dde8f6', hemiI: 0.95, tint: { forest: '#c4cfd6', pasture: '#c8d2c8', fields: '#a49484', hills: '#cfc6c2', mountains: '#dde2ea', desert: '#ece6dc' }, broad: ['#6e5a46', 0.75], conifer: ['#e4ecf2', 0.35], crop: ['#d8d6d0', 0.8], snow: 1 },
+    autumn: { sun: '#ffbe7a', sunI: 2.6, hemi: '#ffd8ac', hemiI: 0.82, tint: { forest: '#f0d8b0', pasture: '#f2dc9c', hills: '#fff0e0' }, broad: 'autumn', conifer: null, flower: ['#d8c08a', 0.6], snow: 0 },
+    winter: { sun: '#e6eeff', sunI: 2.35, hemi: '#dde8f6', hemiI: 0.95, tint: { forest: '#c4cfd6', pasture: '#c8d2c8', fields: '#a49484', hills: '#cfc6c2', mountains: '#dde2ea', desert: '#ece6dc' }, broad: ['#6e5a46', 0.75], conifer: ['#e4ecf2', 0.35], crop: ['#d8d6d0', 0.8], flower: ['#dfe4e6', 0.9], snow: 1 },
   };
   const AUTUMN = ['#c9622a', '#d98c2b', '#b8452a', '#e0b040', '#a86a2a'];
   const WEATHER_LOOK = {
@@ -1062,8 +1387,8 @@ const Board3D = (() => {
   const leaves = new Map();                        // leaf material -> { kind, base colour, target colour }
   let bolt = 0, nextBolt = 0;
 
-  function leaf(color, kind) {
-    const m = mat(color);
+  function leaf(color, kind, o = {}) {
+    const m = mat(color, o);
     if (!leaves.has(m)) leaves.set(m, { kind, base: new THREE.Color(color), to: new THREE.Color(color) });
     return m;
   }
@@ -1085,8 +1410,6 @@ const Board3D = (() => {
     const look = THEME_LOOK[theme];
     if (applyTheme.cur === theme) return;
     applyTheme.cur = theme;
-    paintWater(waterTex.image.getContext('2d'), waterTex.image.width, look.water);
-    waterTex.needsUpdate = true;
     if (!shoreMat) shoreMat = new THREE.MeshStandardMaterial({ color: look.sand, roughness: 1 });
     shoreMat.color.set(look.sand);
     terrainMats().side.color.set(look.side);
@@ -1155,6 +1478,8 @@ const Board3D = (() => {
     for (const k of ['sunI', 'hemiI', 'snow', 'rain', 'flakes', 'fog', 'wind', 'waves', 'grey']) wCur[k] += (wTo[k] - wCur[k]) * f;
     const tm = terrainMats();
     for (const t of Object.keys(tintTo)) tm[t].color.lerp(tintTo[t], f);
+    for (const [m, t] of tileMats) if (t) m.color.lerp(tintTo[t], f);
+    snowU.value = wCur.snow;
     for (const [m, L] of leaves) m.color.lerp(L.to, f);
     if (snowMaterial) snowMaterial.opacity = wCur.snow * 0.92;
     // lightning: a double flicker every so often in a storm, thunder a moment later
@@ -1716,7 +2041,14 @@ const Board3D = (() => {
   function loop(now) {
     requestAnimationFrame(loop);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (waterTex) { waterTex.offset.x += dt * 0.012 * wCur.waves; waterTex.offset.y += dt * 0.006 * wCur.waves; }
+    if (seaMesh) {                                 // the waves grow with the weather; white crests only when it blows
+      const w = wCur.waves;
+      seaU.uTime.value = reduceMotion ? 0 : now / 1000 * (0.75 + 0.25 * w);
+      seaU.uAmp.value = 0.02 * (0.6 + 0.4 * w);
+      seaU.uFoam.value = Math.min(0.8, 0.12 + 0.22 * (w - 1));
+    }
+    for (const [m] of tileMats) if (m.userData.lava) m.emissiveIntensity = 0.85 + 0.15 * Math.sin(now / 430) + 0.08 * Math.sin(now / 170);
+    for (const m of life.mills) m.rotation.z -= dt * (0.5 + 0.45 * wCur.wind);
     const pulse = 0.55 + 0.45 * Math.sin(now / 260);
     markGroup.children.forEach(m => { if (m.userData.pulse) { m.material.opacity = 0.35 + 0.6 * pulse; } });
     flashes = flashes.filter(f => {
