@@ -325,13 +325,36 @@ class Tile:
         V = place(V, [at[0], foot, at[1]], [1, 1, 1], turn)
         self.build(V, outward(V, F), colour)
 
-    def fence(self, pts, colour='#8a6440'):
-        """Posts along a line of points, two rails between each pair."""
-        for x, z in pts: self.box((x, z), (0.006, 0.05, 0.006), '#7a5634', turn=0.3)
+    def fence(self, pts, colour='#a77a4c'):
+        """Posts along a line of points, two rails from each post to the next (place() turns a box's
+        length, its x, to point along the angle it is given)."""
         for (x0, z0), (x1, z1) in zip(pts[:-1], pts[1:]):
             L = math.hypot(x1 - x0, z1 - z0); a = math.atan2(z1 - z0, x1 - x0)
-            y = (self.y(x0, z0) + self.y(x1, z1)) / 2
-            for ry in (0.018, 0.036): self.box(((x0 + x1) / 2, (z0 + z1) / 2), (L / 2, 0.004, 0.003), colour, turn=-a, y=y + ry)
+            y = min(self.y(x0, z0), self.y(x1, z1))
+            for ry in (0.02, 0.04): self.box(((x0 + x1) / 2, (z0 + z1) / 2), (L / 2 + 0.006, 0.006, 0.0035), colour, turn=a, y=y + ry)
+        for k, (x, z) in enumerate(pts):
+            a = math.atan2(pts[min(k + 1, len(pts) - 1)][1] - pts[max(k - 1, 0)][1], pts[min(k + 1, len(pts) - 1)][0] - pts[max(k - 1, 0)][0])
+            self.box((x, z), (0.0075, 0.058, 0.0075), '#7a5634', turn=a)
+
+    def shed(self, x, z, turn):
+        """A small wooden shed with a pitched red roof and a door, its front (local +z) at turn."""
+        m = Mesh(); hx, hz, h, o, ridge = 0.05, 0.038, 0.058, 0.008, 0.036
+        def box(cx, y0, cz, bx, by, bz, colour):
+            V = np.array([[-bx, 0, -bz], [bx, 0, -bz], [bx, 0, bz], [-bx, 0, bz], [-bx, by, -bz], [bx, by, -bz], [bx, by, bz], [-bx, by, bz]], float) + [cx, y0, cz]
+            F = np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [1, 5, 6], [1, 6, 2], [2, 6, 7], [2, 7, 3], [3, 7, 4], [3, 4, 0]])
+            m.add(V, outward(V, F), vary(self.rng, rgb(colour), 12, 0.05))
+        box(0, -0.01, 0, hx, h + 0.01, hz, '#b07a44')                        # plank walls
+        for side in (-1, 1):                                                  # the gable ends, in the wall's wood
+            V = np.array([[side * hx, h, -hz], [side * hx, h, hz], [side * hx, h + ridge * (hz / (hz + o)), 0]])
+            m.add(V, [[0, 1, 2] if side > 0 else [0, 2, 1]], rgb('#a8733f'))
+        V = np.array([[-hx - o, h - 0.004, -hz - o], [hx + o, h - 0.004, -hz - o], [hx + o, h - 0.004, hz + o], [-hx - o, h - 0.004, hz + o],
+                      [-hx - o, h + ridge, 0], [hx + o, h + ridge, 0]])
+        roof = np.array([[3, 2, 5], [3, 5, 4], [0, 4, 5], [0, 5, 1], [0, 1, 2], [0, 2, 3]])
+        m.add(V, outward(V, roof), np.array([rgb('#c0432f'), rgb('#c0432f'), rgb('#a8392a'), rgb('#a8392a'), rgb('#6e2a20'), rgb('#6e2a20')]))
+        box(0.012, 0, hz, 0.014, 0.042, 0.003, '#5a3b22')                     # the door
+        box(-0.03, 0.026, hz, 0.009, 0.014, 0.002, '#f3e2a8')                 # a lit little window
+        V = place(m.V, [x, self.y(x, z) - 0.002, z], [1.8, 1.8, 1.8], turn)
+        self.build(V, m.F, m.C)
 
     def scarecrow(self, x, z, turn=0.0, shirt='#c8392b'):
         """A scarecrow well above the wheat: a post, a shirt with its arms held out, straw at the
@@ -366,7 +389,7 @@ class Tile:
             for k in range(3 - layer):
                 off = (k - (2 - layer) / 2) * 0.034
                 c, s_ = math.cos(turn), math.sin(turn)
-                self.box((x + off * c, z + off * s_), (0.016, 0.014, 0.01), ['#b4472c', '#c4552f', '#a83f27'][(k + layer) % 3], turn=-turn, y=self.y(x, z) + layer * 0.014)
+                self.box((x + off * c, z + off * s_), (0.016, 0.014, 0.01), ['#b4472c', '#c4552f', '#a83f27'][(k + layer) % 3], turn=turn, y=self.y(x, z) + layer * 0.014)
 
     def rock(self, at, size, seed, colour, snow=None, sink=0.15, turn=0.0, peak=0.0):
         V, F = blender_rock(seed, 4, 0.55, 0.9, 0.07, peak=peak)
@@ -444,7 +467,11 @@ def pasture(seed):
     posts = [(math.cos(fa + d) * 0.64, math.sin(fa + d) * 0.64) for d in np.linspace(-0.42, 0.42, 7)]
     t.fence(posts)
     near_fence = lambda x, z: min(math.hypot(x - a, z - b) for a, b in posts) < 0.09
-    away = lambda x, z: math.hypot(x - pc[0], z - pc[1]) > 0.17 and not near_fence(x, z)
+    # the shed: inside the fence's arc, facing the middle of the tile
+    sa = fa + (0.75 if rng.random() < 0.5 else -0.75); sx, sz = math.cos(sa) * 0.52, math.sin(sa) * 0.52
+    if math.hypot(sx - pc[0], sz - pc[1]) < 0.3: sa = 2 * fa - sa; sx, sz = math.cos(sa) * 0.52, math.sin(sa) * 0.52
+    t.shed(sx, sz, math.atan2(sx, -sz))
+    away = lambda x, z: math.hypot(x - pc[0], z - pc[1]) > 0.17 and not near_fence(x, z) and math.hypot(x - sx, z - sz) > 0.17
     for x, z in scatter(rng, 7, away, gap=0.12): t.prop('bush', x, z, 0.8 + rng.random() * 0.6, ['#8fd060', '#6fb848', '#a4d86a'][int(rng.integers(0, 3))])
     for x, z in scatter(rng, 70, away, rmin=0.3): t.prop('tuft', x, z, 0.8 + rng.random() * 0.5, ['#5ea23a', '#4f9632'][int(rng.integers(0, 2))])
     colours = ['#ffffff', '#ffd23a', '#ff7eb6', '#b48cf0', '#ff5a3c']
@@ -454,7 +481,8 @@ def pasture(seed):
             x, z = cx + rng.normal(0, 0.035), cz + rng.normal(0, 0.035)
             if hexd(x, z) < 0.88 and math.hypot(x, z) > 0.3: t.prop('flower', x, z, 0.9 + rng.random() * 0.4, c)
     for k in range(3): t.prop(f'stone{k}', *scatter(rng, 1, away)[0], 0.8, '#b9b4aa')
-    t.spots = scatter(rng, 8, lambda x, z: away(x, z) and math.hypot(x, z) < 0.7, rmin=0.4, gap=0.14)
+    # where sheep graze: they wander up to 0.09 from here, so well clear of the shed and the pond
+    t.spots = scatter(rng, 8, lambda x, z: away(x, z) and math.hypot(x, z) < 0.7 and math.hypot(x - sx, z - sz) > 0.27, rmin=0.4, gap=0.14)
     return t
 
 
