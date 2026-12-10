@@ -333,14 +333,26 @@ class Tile:
             y = (self.y(x0, z0) + self.y(x1, z1)) / 2
             for ry in (0.018, 0.036): self.box(((x0 + x1) / 2, (z0 + z1) / 2), (L / 2, 0.004, 0.003), colour, turn=-a, y=y + ry)
 
-    def scarecrow(self, x, z):
-        self.box((x, z), (0.005, 0.1, 0.005), '#7a5634')
-        y = self.y(x, z)
-        self.box((x, z), (0.045, 0.006, 0.005), '#7a5634', y=y + 0.068)
-        self.box((x, z), (0.018, 0.028, 0.012), '#c8392b', y=y + 0.05)               # its red shirt
-        V, F = octa(0.013, 0.014, 0.013); self.build(V + [x, y + 0.092, z], F, '#e8c66a')
-        V, F = prism(0.02, 0.004, 7, y + 0.1, 0.02, x, z); self.build(V, F, '#5a3b22')
-        V, F = prism(0.011, 0.018, 7, y + 0.104, 0.004, x, z); self.build(V, F, '#5a3b22')
+    def scarecrow(self, x, z, turn=0.0, shirt='#c8392b'):
+        """A scarecrow well above the wheat: a post, a shirt with its arms held out, straw at the
+        cuffs, a sacking head and a brown hat. Built in its own space, then turned and set down."""
+        m = Mesh()
+        def box(cx, y0, cz, hx, h, hz, colour):
+            V = np.array([[-hx, 0, -hz], [hx, 0, -hz], [hx, 0, hz], [-hx, 0, hz], [-hx, h, -hz], [hx, h, -hz], [hx, h, hz], [-hx, h, hz]], float) + [cx, y0, cz]
+            F = np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [1, 5, 6], [1, 6, 2], [2, 6, 7], [2, 7, 3], [3, 7, 4], [3, 4, 0]])
+            m.add(V, outward(V, F), vary(self.rng, rgb(colour), 12, 0.06))
+        dark = '#' + ''.join(f'{int(c * 255 * 0.85):02x}' for c in rgb(shirt))
+        box(0, 0, 0, 0.006, 0.2, 0.006, '#7a5634')                      # the post
+        box(0, 0.085, 0, 0.026, 0.075, 0.016, shirt)                    # the shirt
+        box(0, 0.138, 0, 0.078, 0.022, 0.012, dark)                     # arms out along the crossbar
+        for side in (-1, 1):                                            # straw poking out of the cuffs
+            V, F = octa(0.013, 0.011, 0.011); m.add(V + [side * 0.088, 0.149, 0], F, rgb('#ecc95e'))
+        V, F = octa(0.016, 0.012, 0.016); m.add(V + [0, 0.083, 0], F, rgb('#ecc95e'))        # and out of the hem
+        V, F = octa(0.022, 0.025, 0.022); m.add(V + [0, 0.19, 0], F, vary(self.rng, rgb('#e6d3a2'), 8, 0.05))   # sacking head
+        V, F = prism(0.038, 0.005, 8, 0.205); m.add(V, F, rgb('#5a3b22'))                    # hat brim
+        V, F = prism(0.02, 0.03, 8, 0.209, 0.012); m.add(V, F, vary(self.rng, rgb('#6a4628'), 32, 0.05))
+        V = place(m.V, [x, self.y(x, z) - 0.004, z], [1.5, 1.5, 1.5], turn)
+        self.build(V, m.F, m.C)
 
     def haybale(self, x, z, turn):
         V, F = prism(0.028, 0.055, 8)
@@ -389,8 +401,8 @@ def fields(seed):
     rng = t.rng
     a0 = rng.random() * 6.283
     track = a0 + 0.5
-    sa = a0 + 1.0; sc = (math.cos(sa) * 0.58, math.sin(sa) * 0.58)
-    t.scarecrow(*sc)
+    sa = a0 + 1.0; sc = (math.cos(sa) * 0.54, math.sin(sa) * 0.54)
+    t.scarecrow(*sc, turn=rng.random() * 3, shirt=['#c8392b', '#3f6fb5'][(seed // 12) % 2])
     bales = [(math.cos(a) * 0.62, math.sin(a) * 0.62) for a in (track + 0.18, track - 0.2)]
     for (x, z), k in zip(bales, (0.4, 1.9)): t.haybale(x, z, k)
     clear = [sc] + bales
@@ -405,7 +417,7 @@ def fields(seed):
                 if not (0.09 < a < 2.0) or r < 0.36 or hexd(x, z) > 0.9: continue
                 if np.min(np.hypot(CORNERS[:, 0] - x, CORNERS[:, 1] - z)) < 0.2: continue
                 if abs(((math.atan2(z, x) - track + 3.1416) % 6.283) - 3.1416) * r < 0.03: continue
-                if any(math.hypot(x - a, z - b) < 0.045 for a, b in clear): continue
+                if any(math.hypot(x - a, z - b) < (0.1 if (a, b) == sc else 0.045) for a, b in clear): continue
                 if rng.random() < 0.025:
                     t.prop('flower', x, z, 1.3, '#e23b2e')                     # a poppy
                     continue
