@@ -238,6 +238,11 @@ const Board3D = (() => {
     const g = new THREE.Group(), d = model.d, snowy = terrain !== 'desert';
     const ground = mesh(model.ground, tileMaterial(terrain, snowy));
     ground.castShadow = model.tall;
+    // A ground that throws shadows (the mounds of the hills, the spires of the mountains) also falls
+    // in its own shadow map, and its flat parts then shade themselves in fine stripes ("shadow
+    // acne"). Only the sides turned away from the sun go into the map: the mounds still cast
+    // their shadows, the flat ground no longer shades itself.
+    if (model.tall) ground.material.shadowSide = THREE.BackSide;
     g.add(ground, mesh(model.skirt, side, 0, 0, 0, false));
     if (model.lava) {
       const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: new THREE.Color('#ff4a0a'), emissiveIntensity: 0.9, flatShading: true });
@@ -1851,18 +1856,21 @@ const Board3D = (() => {
   }
   function roll(d, done) {
     if (!api.ok) { done(); return; }
-    let spot = diceSpot();
+    let spot = diceSpot(), back = null;
     // zoomed in (or dragged aside) so far that the dice would land off screen: the camera glides
-    // back out to the whole board while they are in the air
+    // out to the whole board while they are in the air, and back in once they have settled
     if (spot.bad > 0 && (view.zoom < 0.999 || view.look.distanceToSquared(LOOK0) > 1e-4)) {
-      introAnim = { t0: performance.now(), dur: 650, from: { theta: view.theta, phi: view.phi, zoom: view.zoom, look: view.look.clone() }, to: { theta: view.theta, phi: view.phi, zoom: 1, look: LOOK0.clone() } };
+      back = { theta: view.theta, phi: view.phi, zoom: view.zoom, look: view.look.clone() };
+      const out = { theta: view.theta, phi: view.phi, zoom: 1, look: LOOK0.clone() };
+      introAnim = { t0: performance.now(), dur: 650, from: back, to: out };
       spot = diceSpot();
+      back.out = out;
     }
     const sim = simulate(spot);
     sim.bodies.forEach((b, k) => dice[k].mesh.quaternion.copy(faceTurn(d[k], faceVec(b.up))));
     diceGroup.visible = true;
     diceShown = d.join(',');
-    diceAnim = { t0: performance.now(), sim, done, hit: 0 };
+    diceAnim = { t0: performance.now(), sim, done, hit: 0, back };
     stepDice(diceAnim.t0);
   }
   function stepDice(now) {
@@ -1874,7 +1882,19 @@ const Board3D = (() => {
       const h = sim.hits[diceAnim.hit++];
       if (api.onDiceHit) api.onDiceHit(h.v);
     }
-    if (t >= sim.dur) { const cb = diceAnim.done; diceAnim = null; cb(); }
+    if (t >= sim.dur) {
+      const cb = diceAnim.done, back = diceAnim.back;
+      diceAnim = null; cb();
+      if (back) setTimeout(() => glideBack(back), 1600);
+    }
+  }
+  // after a throw that took the camera out: back to where the player was, unless they have moved
+  // the view themselves in the meantime (or another throw is under way)
+  function glideBack(back) {
+    const o = back.out;
+    const near = (a, b) => Math.abs(a - b) < 1e-4;
+    if (diceAnim || introAnim || !near(view.zoom, o.zoom) || !near(view.theta, o.theta) || !near(view.phi, o.phi) || view.look.distanceTo(o.look) > 1e-4) return;
+    introAnim = { t0: performance.now(), dur: 650, from: { ...o, look: o.look.clone() }, to: { theta: back.theta, phi: back.phi, zoom: back.zoom, look: back.look } };
   }
   // where the dice lie on screen (CSS pixels from the canvas' corner), for the result label
   function diceScreen() {
