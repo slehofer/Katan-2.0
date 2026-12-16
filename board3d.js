@@ -323,7 +323,7 @@ const Board3D = (() => {
     scene.background = new THREE.Color('#1a120b');
     scene.fog = new THREE.Fog('#1a120b', 26, 55);
     camera = new THREE.PerspectiveCamera(36, 1, 0.1, 200);
-    view.look = new THREE.Vector3(0, 0, 0.35);
+    view.look = LOOK0.clone();
 
     // warm late-afternoon light: a low golden sun with long soft shadows, cool fill from the other side
     hemiLight = new THREE.HemisphereLight('#ffe6c4', '#3a271a', 0.85);
@@ -1265,9 +1265,11 @@ const Board3D = (() => {
 
   // the camera sweeps in over the island when a game is first shown
   let introAnim = null;
+  const LOOK0 = new THREE.Vector3(0, 0, 0.35);       // where the camera looks unless the board is dragged aside
   function intro() {
+    view.look.copy(LOOK0);
     if (reduceMotion) return;
-    introAnim = { t0: performance.now(), dur: 2600, from: { theta: -1.1, phi: 0.36, zoom: 1.75 }, to: { theta: 0, phi: 0.88, zoom: 1 } };
+    introAnim = { t0: performance.now(), dur: 2600, from: { theta: -1.1, phi: 0.36, zoom: 1.75 }, to: { theta: 0, phi: restPhi(), zoom: 1 } };
   }
   function stopIntro() { introAnim = null; }
 
@@ -1350,6 +1352,7 @@ const Board3D = (() => {
       const k = Math.min(1, (now - introAnim.t0) / introAnim.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
       const { from: a, to: b } = introAnim;
       view.theta = a.theta + (b.theta - a.theta) * e; view.phi = a.phi + (b.phi - a.phi) * e; view.zoom = a.zoom + (b.zoom - a.zoom) * e;
+      if (a.look) view.look.lerpVectors(a.look, b.look, e);
       if (k >= 1) introAnim = null;
       updateCamera();
     } else if (api.celebrating && !reduceMotion) {
@@ -1688,18 +1691,21 @@ const Board3D = (() => {
   function diceSpot() {
     // during the opening fly-over, judge from where the camera is heading
     if (!introAnim) return spotFromView();
-    const keep = { theta: view.theta, phi: view.phi, zoom: view.zoom };
-    Object.assign(view, introAnim.to); updateCamera();
-    try { return spotFromView(); } finally { Object.assign(view, keep); updateCamera(); }
+    const keep = { theta: view.theta, phi: view.phi, zoom: view.zoom }, look = view.look.clone(), to = introAnim.to;
+    Object.assign(view, { theta: to.theta, phi: to.phi, zoom: to.zoom }); if (to.look) view.look.copy(to.look); updateCamera();
+    try { return spotFromView(); } finally { Object.assign(view, keep); view.look.copy(look); updateCamera(); }
   }
   function spotFromView() {
     const right = new THREE.Vector3(Math.cos(view.theta), 0, -Math.sin(view.theta));
     const toCam = new THREE.Vector3(Math.sin(view.theta), 0, Math.cos(view.theta));
-    const free = { x0: insets.left + 24, x1: W - insets.right - 24, y0: insets.top + 24, y1: H - insets.bottom - 24 };
+    const m = Math.min(48, W * 0.1);                 // the dice spread out a little around the spot
+    const free = { x0: insets.left + m, x1: W - insets.right - m, y0: insets.top + m, y1: H - insets.bottom - m };
     const A = FRAME_OUT * boardScale * Math.cos(Math.PI / 6);
     let best = null, bestBad = Infinity;
     camera.updateMatrixWorld();
-    for (const deg of [0, 18, -18, 180, 162, 198, 40, 140, -90, -65, -115]) {
+    // on a tall phone screen the board fills the width: the room is in front of it and behind it
+    const order = H > W * 1.25 ? [90, 70, 110, -90, -65, -115, 0, 180] : [0, 18, -18, 180, 162, 198, 40, 140, -90, -65, -115];
+    for (const deg of order) {
       const a = deg * Math.PI / 180;
       const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(toCam, Math.sin(a));
       // just outside the frame in that direction (its sides are nearer than its corners)
@@ -1708,8 +1714,8 @@ const Board3D = (() => {
       const at = dir.clone().multiplyScalar(A / m + 0.85).setY(TABLE_Y);
       const [x, y] = toScreen(at);
       const bad = Math.max(0, free.x0 - x) + Math.max(0, x - free.x1) + Math.max(0, free.y0 - y) + Math.max(0, y - free.y1);
-      if (bad === 0) return { at, dir, toCam };
-      if (bad < bestBad) { bestBad = bad; best = { at, dir, toCam }; }
+      if (bad === 0) return { at, dir, toCam, bad };
+      if (bad < bestBad) { bestBad = bad; best = { at, dir, toCam, bad }; }
     }
     return best;
   }
@@ -1845,7 +1851,13 @@ const Board3D = (() => {
   }
   function roll(d, done) {
     if (!api.ok) { done(); return; }
-    const spot = diceSpot();
+    let spot = diceSpot();
+    // zoomed in (or dragged aside) so far that the dice would land off screen: the camera glides
+    // back out to the whole board while they are in the air
+    if (spot.bad > 0 && (view.zoom < 0.999 || view.look.distanceToSquared(LOOK0) > 1e-4)) {
+      introAnim = { t0: performance.now(), dur: 650, from: { theta: view.theta, phi: view.phi, zoom: view.zoom, look: view.look.clone() }, to: { theta: view.theta, phi: view.phi, zoom: 1, look: LOOK0.clone() } };
+      spot = diceSpot();
+    }
     const sim = simulate(spot);
     sim.bodies.forEach((b, k) => dice[k].mesh.quaternion.copy(faceTurn(d[k], faceVec(b.up))));
     diceGroup.visible = true;
@@ -1885,8 +1897,8 @@ const Board3D = (() => {
     const xMin = -1 + 2 * insets.left / W + m, xMax = 1 - 2 * insets.right / W - m;
     const yMin = -1 + 2 * insets.bottom / H + m, yMax = 1 - 2 * insets.top / H - m;
     // fitted for where the camera is heading: not the steep angle of the opening fly-over
-    const keep = { zoom: view.zoom, theta: view.theta, phi: view.phi };
-    view.zoom = 1;
+    const keep = { zoom: view.zoom, theta: view.theta, phi: view.phi, look: view.look.clone() };
+    view.zoom = 1; view.look.copy(LOOK0);
     if (introAnim) { view.theta = introAnim.to.theta; view.phi = introAnim.to.phi; }
     let lo = 2, hi = 160;
     for (let k = 0; k < 32; k++) {
@@ -1899,6 +1911,7 @@ const Board3D = (() => {
       });
       if (fits) hi = view.dist; else lo = view.dist;
     }
+    view.look.copy(keep.look); delete keep.look;
     Object.assign(view, keep);
     return hi;
   }
@@ -1926,16 +1939,20 @@ const Board3D = (() => {
   // laptop graphics chips can shade at a steady frame rate, so the canvas keeps to a pixel budget
   // (a little over 1080p; a phone or a small window still gets its full sharpness).
   const PIXEL_BUDGET = 2.6e6;
-  function pixelRatio() {
+  function pixelRatio(w = W, h = H) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    return Math.max(1, Math.min(dpr, Math.sqrt(PIXEL_BUDGET / Math.max(1, W * H))));
+    return Math.max(1, Math.min(dpr, Math.sqrt(PIXEL_BUDGET / Math.max(1, w * h))));
   }
   function resize() {
     if (!api.ok) return;
     const r = canvas.parentElement.getBoundingClientRect();
-    W = Math.max(1, r.width); H = Math.max(1, r.height);
-    renderer.setPixelRatio(pixelRatio());
-    renderer.setSize(W, H, false);
+    const w = Math.max(1, r.width), h = Math.max(1, r.height);
+    // A new size empties the canvas until it is drawn again. Panels that grow or shrink by a few
+    // pixels used to do this on every tap (a blink on phones): only a real change of the canvas'
+    // own size reallocates it, and then the picture is drawn again straight away.
+    const sized = w !== W || h !== H || pixelRatio(w, h) !== renderer.getPixelRatio();
+    W = w; H = h;
+    if (sized) { renderer.setPixelRatio(pixelRatio()); renderer.setSize(W, H, false); }
     // keep at least 40% of the screen free, even when panels are large on a small screen
     const shrinkY = Math.min(1, (H * 0.6) / Math.max(1, wanted.top + wanted.bottom));
     const shrinkX = Math.min(1, (W * 0.6) / Math.max(1, wanted.left + wanted.right));
@@ -1947,16 +1964,43 @@ const Board3D = (() => {
     camera.updateProjectionMatrix();
     view.dist = fitDist();
     updateCamera();
+    if (sized) draw();
   }
-  function resetView() { stopIntro(); view.theta = 0; view.phi = 0.88; view.zoom = 1; view.dist = fitDist(); updateCamera(); }
+  // the camera's usual tilt: on a tall phone screen it looks down more steeply, so the board,
+  // which is as wide as the screen there, also uses more of its height
+  const restPhi = () => (H > W * 1.25 ? 0.62 : 0.88);
+  function resetView() { stopIntro(); view.theta = 0; view.phi = restPhi(); view.zoom = 1; view.look.copy(LOOK0); view.dist = fitDist(); updateCamera(); }
   function attachControls() {
-    let down = null;
+    let down = null, pinch = null;
+    const fingers = new Map();                     // touch pointers on the canvas: id -> { x, y }
     canvas.addEventListener("pointerdown", stopIntro);
     canvas.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch') fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size >= 2) { down = null; startPinch(); return; }   // two fingers: zoom and slide, not turn
       if (!api.canOrbit()) return;
       down = { x: e.clientX, y: e.clientY, theta: view.theta, phi: view.phi, moved: false, id: e.pointerId };
     });
+    // Two fingers on a phone: pinch to zoom, move both to slide the board (it can't slide away).
+    const pair = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+    function startPinch() { const p = pair(); pinch = { ...p, zoom: view.zoom, look: view.look.clone() }; }
+    function movePinch() {
+      const p = pair();
+      view.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, pinch.zoom * pinch.d / Math.max(20, p.d)));
+      const px = 2 * Math.tan(camera.fov * Math.PI / 360) * view.dist * view.zoom / H;   // world units per pixel at the board
+      const right = new THREE.Vector3(Math.cos(view.theta), 0, -Math.sin(view.theta));
+      const ahead = new THREE.Vector3(-Math.sin(view.theta), 0, -Math.cos(view.theta));
+      const look = pinch.look.clone().addScaledVector(right, -(p.x - pinch.x) * px).addScaledVector(ahead, (p.y - pinch.y) * px / Math.max(0.35, Math.cos(view.phi)));
+      const off = look.sub(LOOK0).setY(0), R = FRAME_IN * boardScale * 0.75;
+      if (off.length() > R) off.setLength(R);
+      view.look.copy(LOOK0).add(off);
+      updateCamera();
+    }
+    const lift = e => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; };
+    window.addEventListener('pointerup', lift);
+    window.addEventListener('pointercancel', e => { lift(e); down = null; canvas.style.cursor = ''; });
     window.addEventListener('pointermove', e => {
+      if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && fingers.size >= 2) { movePinch(); return; }
       if (!down) return;
       const dx = e.clientX - down.x, dy = e.clientY - down.y;
       if (!down.moved && Math.hypot(dx, dy) > 5) { down.moved = true; canvas.setPointerCapture && canvas.setPointerCapture(down.id); canvas.style.cursor = 'grabbing'; }
@@ -2071,6 +2115,9 @@ const Board3D = (() => {
     stepLife(now, dt);
     stepDice(now);
 
+    draw();
+  }
+  function draw() {
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, W, H);
     renderer.clear();

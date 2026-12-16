@@ -319,7 +319,6 @@ function renderDock() {
       <button data-act="openBank" ${ready ? '' : 'disabled'} title="Trade with the bank">⚓ ${best}:1</button></div>` : '';
 
   dock.innerHTML = `
-    ${wide ? '' : `<div class="costStrip">${costRows(i)}</div>`}
     <div class="sec handSec"><div class="secLbl"><span class="dot" style="--pc:${p.color}"></span><b>${whose(p)} cards</b></div>
       <div class="row cards">${hand}<span class="gap"></span>${devs}</div></div>
     <div class="divider"></div>
@@ -461,11 +460,15 @@ function coachTop(min) {
 }
 // Tell the 3D view how much of the window the floating panels cover, so the
 // board is framed in the free space between them.
+const SIDE_DOCK = window.matchMedia('(max-width: 860px) and (max-height: 500px) and (orientation: landscape)');
 function layout() {
   const rs = document.documentElement.style;
   const top = $('topbar').getBoundingClientRect();
   const dock = $('dock');
-  const dockH = dock.classList.contains('hidden') ? 0 : dock.offsetHeight;
+  // a phone on its side: the bar stands as a column on the right instead of across the bottom
+  const sideDock = !dock.classList.contains('hidden') && SIDE_DOCK.matches;
+  const dockH = dock.classList.contains('hidden') || sideDock ? 0 : dock.offsetHeight;
+  const dockW = sideDock ? window.innerWidth - dock.getBoundingClientRect().left + 8 : 0;
   rs.setProperty('--top-h', Math.round(top.height) + 'px');
   rs.setProperty('--dock-h', dockH + 'px');
   const drawerOpen = !$('drawer').classList.contains('hidden');
@@ -476,7 +479,7 @@ function layout() {
     top: coachTop(top.bottom + 50),              // room for the hint line below the strip (and the coach on a phone)
     bottom: dockH ? dockH + 20 : 10,
     left,
-    right: isWide() ? Math.max(drawerOpen ? 360 : 0, right) : 0,
+    right: isWide() ? Math.max(drawerOpen ? 360 : 0, right) : dockW,
   });
 }
 
