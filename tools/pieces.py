@@ -8,8 +8,13 @@
 #   models/preview*.png  renders (with --render)
 #
 # Sizes are in board units, written in three.js axes (x right, y up, z towards the viewer),
-# before PIECE_SCALE in board3d.js. Materials are named by slot (body, roof, trim, dark, shade):
-# the game paints body/roof/trim in the player's colour, so the colours here are only for previews.
+# before PIECE_SCALE in board3d.js. Materials are named by slot. The game paints body, roof, trim,
+# accent and wall from the player's colour (wall is cream plaster with a hint of it); wood, stone,
+# door, window, flower and leaf keep their own colours, as do the Bandit's dark, shade and eye.
+# The colours here are only for previews.
+#
+# The village and town are low-poly like the tiles: crisp facets, a roof in the player's colour,
+# timber-framed plaster walls on a stone footing, lit windows with flower boxes.
 
 import bpy, bmesh, json, math, os, sys
 from mathutils import Matrix, Vector
@@ -17,7 +22,8 @@ from mathutils import Matrix, Vector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RENDER = '--render' in sys.argv
 
-COLORS = {'body': '#c8402f', 'roof': '#8c2d21', 'trim': '#641f17', 'dark': '#2b2724', 'shade': '#141110'}
+COLORS = {'body': '#c8402f', 'roof': '#c8402f', 'trim': '#641f17', 'accent': '#8c2d21', 'wall': '#efd9c6', 'dark': '#2b2724', 'shade': '#141110',
+          'wood': '#5e3f26', 'stone': '#a7a196', 'door': '#7a4a28', 'window': '#ffd77a', 'flower': '#e2493b', 'leaf': '#4f8f34'}
 
 
 def srgb(h):
@@ -119,68 +125,107 @@ class Piece:
         return self.add(bm, mat, smooth=True)
 
 
-def roof(p, length, half, rise, wall_top, at_x, mat='roof', thick=0.018):
+def roof(p, length, half, rise, wall_top, at_x, mat='roof', thick=0.018, ridge='trim', bevel=0.003):
     """Two roof slabs meeting at a ridge along x; `half` is the eave reach from the centre."""
     ang = math.atan2(rise, half)
     slope = math.hypot(half, rise)
     for s in (1, -1):
         cz = s * half / 2 + s * math.sin(ang) * thick / 2
         cy = wall_top + rise / 2 + math.cos(ang) * thick / 2
-        p.box((length, thick, slope + 0.006), (at_x, cy, cz), mat, bevel=0.003, rx=s * ang)
+        p.box((length, thick, slope + 0.006), (at_x, cy, cz), mat, bevel=bevel, rx=s * ang)
     # ridge cap
-    p.box((length + 0.004, 0.014, 0.022), (at_x, wall_top + rise + thick * 0.75, 0), 'trim', bevel=0.003)
+    p.box((length + 0.004, 0.014, 0.022), (at_x, wall_top + rise + thick * 0.75, 0), ridge, bevel=bevel)
+
+
+def window(p, x, y, z, face='z', w=0.03, h=0.032, box=True):
+    """A lit window with a wooden frame and, under it, a flower box (on a +z / -z / +x / -x face)."""
+    s = 1 if face[0] != '-' else -1
+    if face[-1] == 'z':
+        p.box((w + 0.012, h + 0.012, 0.006), (x, y, z + s * 0.002), 'wood')
+        p.box((w, h, 0.006), (x, y, z + s * 0.005), 'window')
+        p.box((0.005, h, 0.007), (x, y, z + s * 0.006), 'wood')                         # the cross bar
+        if box:
+            p.box((w + 0.014, 0.012, 0.016), (x, y - h / 2 - 0.01, z + s * 0.008), 'wood')
+            for k in range(3):
+                p.box((0.01, 0.01, 0.01), (x - 0.013 + k * 0.013, y - h / 2 - 0.001, z + s * 0.009), 'flower' if k != 1 else 'leaf')
+    else:
+        p.box((0.006, h + 0.012, w + 0.012), (x + s * 0.002, y, z), 'wood')
+        p.box((0.006, h, w), (x + s * 0.005, y, z), 'window')
+        p.box((0.007, h, 0.005), (x + s * 0.006, y, z), 'wood')
+
+
+def frame_posts(p, cx, cz, sx, sz, y0, h):
+    """Dark timber at the corners of a wall block and a beam along its top."""
+    for dx in (-1, 1):
+        for dz in (-1, 1):
+            p.box((0.014, h, 0.014), (cx + dx * (sx / 2 - 0.004), y0 + h / 2, cz + dz * (sz / 2 - 0.004)), 'wood')
+    p.box((sx + 0.006, 0.012, sz + 0.006), (cx, y0 + h - 0.006, cz), 'wood')
 
 
 # ------------------------------------------------------------------ the pieces
 def village():
+    """A cottage: stone footing, timber-framed plaster walls, a steep roof in the player's colour
+    with deep eaves, a stone chimney, a door with a step, lit windows with flower boxes."""
     p = Piece('village')
-    p.box((0.19, 0.026, 0.17), (0, 0.013, 0), 'trim', bevel=0.004)                    # stone footing
-    p.box((0.17, 0.11, 0.15), (0, 0.081, 0), 'body', bevel=0.003)                       # walls
-    top = 0.136
-    p.gable(0.168, 0.15, 0.07, (0, top, 0), 'body')                                    # gable ends
-    roof(p, 0.205, 0.092, 0.077, top, 0)
-    p.box((0.034, 0.088, 0.034), (0.05, 0.192, 0.035), 'trim', bevel=0.003)            # chimney
-    p.box((0.044, 0.012, 0.044), (0.05, 0.236, 0.035), 'trim', bevel=0.002)
-    p.box((0.042, 0.066, 0.01), (0, 0.059, 0.076), 'trim', bevel=0.003)                # door
-    for x in (-0.055, 0.055):                                                          # windows
-        p.box((0.032, 0.032, 0.008), (x, 0.092, 0.075), 'roof', bevel=0.002)
-        p.box((0.04, 0.007, 0.014), (x, 0.073, 0.079), 'trim')                         # sills
-    for z in (-0.03, 0.03):
-        p.box((0.008, 0.03, 0.026), (0.086, 0.094, z), 'roof', bevel=0.002)
-    p.box((0.008, 0.03, 0.03), (-0.086, 0.094, 0), 'roof', bevel=0.002)
+    p.box((0.2, 0.026, 0.172), (0, 0.013, 0), 'stone', bevel=0.004)                   # stone footing
+    y0, h, W, D = 0.026, 0.104, 0.168, 0.138
+    p.box((W, h, D), (0, y0 + h / 2, 0), 'wall')                                       # plaster walls
+    frame_posts(p, 0, 0, W, D, y0, h)
+    top = y0 + h
+    p.gable(W - 0.004, D, 0.09, (0, top, 0), 'wall')                                    # gable ends
+    for x in (-W / 2 + 0.001, W / 2 - 0.001):                                           # timber in the gables
+        p.box((0.006, 0.07, 0.012), (x, top + 0.035, 0), 'wood')
+    roof(p, 0.222, 0.096, 0.1, top, 0, thick=0.026, ridge='accent', bevel=0.0)
+    p.box((0.036, 0.11, 0.036), (0.05, 0.2, -0.036), 'stone')                         # chimney
+    p.box((0.046, 0.014, 0.046), (0.05, 0.259, -0.036), 'stone')
+    p.box((0.04, 0.066, 0.008), (-0.028, y0 + 0.033, D / 2 + 0.003), 'door')          # door, frame, step
+    p.box((0.05, 0.008, 0.01), (-0.028, y0 + 0.07, D / 2 + 0.004), 'wood')
+    p.box((0.052, 0.01, 0.026), (-0.028, 0.005, D / 2 + 0.012), 'stone')
+    window(p, 0.04, y0 + 0.062, D / 2, 'z')
+    window(p, 0.0, y0 + 0.062, -D / 2, '-z')
+    window(p, W / 2, y0 + 0.062, 0, 'x', box=False)
+    window(p, -W / 2, y0 + 0.062, 0, '-x', box=False)
     return p
 
 
 def town():
+    """A little town: a two-storey timber-framed hall (the upper floor jutting out over a stone
+    ground floor) beside a round stone tower with a cone roof and the player's flag."""
     p = Piece('town')
-    p.box((0.42, 0.026, 0.2), (0.0, 0.013, 0), 'trim', bevel=0.004)                    # footing
-    # the hall
-    p.box((0.26, 0.11, 0.16), (-0.05, 0.081, 0), 'body', bevel=0.003)
-    top = 0.136
-    p.gable(0.258, 0.16, 0.075, (-0.05, top, 0), 'body')
-    roof(p, 0.29, 0.097, 0.082, top, -0.055)
-    p.box((0.034, 0.09, 0.034), (-0.13, 0.205, 0.04), 'trim', bevel=0.003)             # chimney
-    p.box((0.044, 0.012, 0.044), (-0.13, 0.25, 0.04), 'trim', bevel=0.002)
-    p.box((0.05, 0.075, 0.01), (-0.07, 0.063, 0.081), 'trim', bevel=0.003)             # double door
-    for x in (-0.15, 0.01):
-        p.box((0.03, 0.036, 0.008), (x, 0.095, 0.08), 'roof', bevel=0.002)
-    for x in (-0.15, -0.07, 0.01):
-        p.box((0.03, 0.036, 0.008), (x, 0.095, -0.08), 'roof', bevel=0.002)
-    # the tower
-    tx = 0.13
-    p.box((0.13, 0.31, 0.13), (tx, 0.18, 0), 'body', bevel=0.003)
-    p.box((0.152, 0.03, 0.152), (tx, 0.338, 0), 'trim', bevel=0.004)                   # parapet
-    for dx in (-0.058, 0.058):                                                         # merlons
-        for dz in (-0.058, 0.058):
-            p.box((0.034, 0.03, 0.034), (tx + dx, 0.368, dz), 'trim', bevel=0.003)
-    p.cyl(0.098, 0.0, 0.17, (tx, 0.438, 0), 'roof', n=4, rot=math.pi / 4)               # spire
-    p.cyl(0.004, 0.004, 0.1, (tx, 0.57, 0), 'trim', n=6)                                # flag pole
-    p.box((0.06, 0.034, 0.005), (tx + 0.032, 0.6, 0), 'body')                           # flag
-    p.cyl(0.009, 0.009, 0.01, (tx, 0.623, 0), 'trim', n=8)
-    for z in (-0.066, 0.066):                                                          # tower windows
-        p.box((0.026, 0.05, 0.006), (tx, 0.25, z), 'roof', bevel=0.002)
-        p.box((0.026, 0.036, 0.006), (tx, 0.14, z), 'roof', bevel=0.002)
-    p.box((0.006, 0.05, 0.026), (tx + 0.066, 0.25, 0), 'roof', bevel=0.002)
+    p.box((0.42, 0.028, 0.2), (0.0, 0.014, 0), 'stone', bevel=0.004)                  # footing
+    hx, y0 = -0.06, 0.028
+    p.box((0.22, 0.074, 0.15), (hx, y0 + 0.037, 0), 'stone')                          # ground floor, stone
+    up, h2, W, D = y0 + 0.074, 0.08, 0.236, 0.166
+    p.box((W, h2, D), (hx, up + h2 / 2, 0), 'wall')                                    # upper floor, jutting out
+    frame_posts(p, hx, 0, W, D, up, h2)
+    p.box((W + 0.006, 0.012, D + 0.006), (hx, up + 0.006, 0), 'wood')                 # the beam it rests on
+    for x in (hx - 0.06, hx + 0.06):                                                   # braces in the front wall
+        p.box((0.01, 0.06, 0.008), (x, up + h2 / 2, D / 2 + 0.002), 'wood', rx=0, ry=0)
+    top = up + h2
+    p.gable(W - 0.004, D, 0.105, (hx, top, 0), 'wall')
+    roof(p, 0.27, 0.112, 0.115, top, hx, thick=0.028, ridge='accent', bevel=0.0)
+    p.box((0.036, 0.12, 0.036), (hx - 0.075, 0.29, -0.045), 'stone')                  # chimney
+    p.box((0.046, 0.014, 0.046), (hx - 0.075, 0.354, -0.045), 'stone')
+    p.box((0.05, 0.064, 0.008), (hx - 0.04, y0 + 0.032, 0.079), 'door')               # a wide door, with its step
+    p.box((0.06, 0.008, 0.01), (hx - 0.04, y0 + 0.068, 0.08), 'wood')
+    p.box((0.064, 0.01, 0.024), (hx - 0.04, 0.005, 0.094), 'stone')
+    window(p, hx + 0.03, y0 + 0.04, 0.075, 'z', box=False)
+    for x in (hx - 0.06, hx + 0.03):
+        window(p, x, up + 0.042, D / 2, 'z')
+        window(p, x, up + 0.042, -D / 2, '-z')
+    window(p, hx - W / 2, up + 0.042, 0, '-x', box=False)
+    # the round tower
+    tx = 0.12
+    p.cyl(0.07, 0.064, 0.3, (tx, 0.028 + 0.15, 0), 'stone', n=8)
+    p.cyl(0.08, 0.08, 0.026, (tx, 0.328 + 0.013, 0), 'stone', n=8)                   # a ledge under the roof
+    p.cyl(0.098, 0.0, 0.18, (tx, 0.354 + 0.09, 0), 'roof', n=8, rot=math.pi / 8)       # cone roof
+    p.cyl(0.004, 0.004, 0.08, (tx, 0.57, 0), 'wood', n=6)                              # flag pole
+    p.box((0.056, 0.034, 0.005), (tx + 0.03, 0.592, 0), 'accent')                       # flag
+    for y in (0.13, 0.25):                                                             # tower windows
+        p.box((0.022, 0.04, 0.008), (tx, y, 0.066), 'wood')
+        p.box((0.016, 0.034, 0.008), (tx, y, 0.069), 'window')
+    p.box((0.008, 0.04, 0.022), (tx + 0.066, 0.25, 0), 'wood')
+    p.box((0.008, 0.034, 0.016), (tx + 0.069, 0.25, 0), 'window')
     return p
 
 

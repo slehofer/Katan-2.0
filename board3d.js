@@ -1051,10 +1051,13 @@ const Board3D = (() => {
   // ------------------------------------------------------------ pieces
   function pieceMats(color, ghost) {
     const o = ghost ? { transparent: true, opacity: 0.6, depthWrite: false } : {};
+    const wall = '#' + new THREE.Color('#f1e4cc').lerp(new THREE.Color(color), 0.22).getHexString();   // plaster with a hint of the colour
     return {
       body: mat(color, { roughness: 0.5, ...o }),
-      roof: mat(shade(color, -0.3), { roughness: 0.55, ...o }),
+      roof: mat(color, { roughness: 0.6, ...o }),
       trim: mat(shade(color, -0.5), { roughness: 0.6, ...o }),
+      accent: mat(shade(color, -0.3), { roughness: 0.6, ...o }),
+      wall: mat(wall, { roughness: 0.85, ...o }),
     };
   }
   function roofGeo(w, h, d) {
@@ -1062,7 +1065,8 @@ const Board3D = (() => {
     const g = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false }); g.translate(0, 0, -d / 2); return g;
   }
   // The pieces modelled in Blender (pieces.js, made by tools/pieces.py). Each part names its
-  // material slot: body, roof and trim take the player's colour, the rest are the Bandit's own.
+  // material slot: body, roof, trim, accent and wall come from the player's colour; wood, stone,
+  // doors, lit windows and flower boxes keep their own, as do the Bandit's.
   const modelGeo = new Map();
   function modelPart(kind, i, part) {
     const key = kind + i;
@@ -1084,6 +1088,12 @@ const Board3D = (() => {
       dark: () => mat('#2b2724', { roughness: 0.6, flatShading: false, ...o }),
       shade: () => mat('#141110', { roughness: 0.9, flatShading: false, ...o }),
       eye: () => mat('#ffcf6a', { emissive: '#ffb53d', emissiveIntensity: 1.4, flatShading: false, ...o }),
+      wood: () => mat('#5e3f26', { roughness: 0.85, ...o }),
+      stone: () => mat('#a7a196', { roughness: 0.95, ...o }),
+      door: () => mat('#7a4a28', { roughness: 0.8, ...o }),
+      window: () => mat('#ffd77a', { emissive: '#ffae3d', emissiveIntensity: 0.55, roughness: 0.4, ...o }),
+      flower: () => mat('#e2493b', { roughness: 0.8, ...o }),
+      leaf: () => mat('#4f8f34', { roughness: 0.8, ...o }),
     };
     parts.forEach((part, i) => {
       const material = m[part.m] || (own[part.m] ? own[part.m]() : m.body);
@@ -1138,7 +1148,7 @@ const Board3D = (() => {
   // stomps). The first look at a game shows everything in place.
   let seenPieces = null, seenSeed = null;
   const drops = new Map();                         // piece key -> start time of its drop
-  const CHIMNEY = { village: new THREE.Vector3(0.05, 0.245, 0.035), town: new THREE.Vector3(-0.13, 0.26, 0.04) };
+  const CHIMNEY = { village: new THREE.Vector3(0.05, 0.27, -0.036), town: new THREE.Vector3(-0.135, 0.365, -0.045) };
   function syncPieces() {
     if (!api.ok || !S) return;
     const key = JSON.stringify([S.buildings, S.roads, S.bandit, S.players.map(p => p.color)]);
