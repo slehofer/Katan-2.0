@@ -515,7 +515,7 @@ function rulesHtml() {
   <p><b>Longest Road (2 VP):</b> the first player with an unbroken road of 5 or more. Another player takes it only with a longer road. <b>Largest Army (2 VP):</b> the first player to play 3 Knights. Another player takes it by playing more.</p>
   <p>Pieces per player: 15 roads, 5 villages, 4 towns. The bank holds 19 of each resource (24 on the big island). If the bank can't pay everyone owed a resource, nobody gets that resource (unless only one player is owed it).</p>
   <h3>Seasons and weather</h3>
-  <p>Every ${ROUNDS_PER_SEASON} rounds the season changes, starting with spring, and every round brings new weather. Whoever starts the game decides what they do: <b>Off</b>, <b>Looks only</b> (the island changes, the rules don't), or <b>Affects play</b>:</p>
+  <p>Every ${ROUNDS_PER_SEASON} rounds the season changes, starting with spring, and every round brings new weather. Whoever starts the game decides what they do: <b>Off</b>, <b>For looks</b> (the island changes, the rules don't), or <b>Affects play</b>:</p>
   <ul>${SEASONS.map(s => `<li>${s.icon} <b>${s.name}:</b> ${s.effect}</li>`).join('')}
     ${Object.values(WEATHER).filter(w => w.effect).map(w => `<li>${w.icon} <b>${w.name}:</b> ${w.effect}</li>`).join('')}
     <li>Clear skies, rain and snow change nothing.</li></ul>
