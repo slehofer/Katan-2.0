@@ -817,9 +817,9 @@ function menuHtml() {
         </div></div>
       <div class="box"><h4>🌐 Online, each on their own device</h4>${online}</div>
     </div>
-    <div class="musicRow"><button class="small" data-act="music">${Music.on ? "🔊 Sound on" : "🔇 Sound off"}</button>
-      <label>🎵 Music <input type="range" data-volume min="0" max="1" step="0.05" value="${Music.on ? Music.volume : 0}" aria-label="Music volume"></label>
-      <label>🔔 Effects <input type="range" data-fx min="0" max="1" step="0.05" value="${Music.on ? Music.fxVolume : 0}" aria-label="Sound effects volume"></label></div>
+    <div class="musicRow"><button class="small" data-act="music"></button>
+      <label>🎵 Music <input type="range" data-volume min="0" max="1" step="0.05" aria-label="Music volume"></label>
+      <label>🔔 Effects <input type="range" data-fx min="0" max="1" step="0.05" aria-label="Sound effects volume"></label></div>
     <div class="footer">
       ${(S || ui.online) && m === 'menu' ? '<button data-act="closeModal">Cancel</button>' : ''}
       <button data-act="rules">Rules</button>
@@ -882,6 +882,15 @@ function lobbyHtml() {
     </div></div>`;
 }
 
+// The menu's sound row is filled in here rather than in its HTML: a changed volume would otherwise
+// count as a changed menu, and the next redraw would replace the slider under the player's finger.
+function syncSound() {
+  const row = document.querySelector('.musicRow');
+  if (!row) return;
+  row.querySelector('button').textContent = Music.on ? '🔊 Sound on' : '🔇 Sound off';
+  row.querySelector('[data-volume]').value = Music.on ? Music.volume : 0;
+  row.querySelector('[data-fx]').value = Music.on ? Music.fxVolume : 0;
+}
 function renderOverlay() {
   const ov = $('overlay');
   let html = '';
@@ -978,8 +987,9 @@ function renderOverlay() {
     ov.innerHTML = html; ui.ovHtml = html;
     const md = ov.querySelector('.modal');
     if (md && key !== ui.ovKey) md.classList.add('appear');
-    if (keep >= 0 && key === ui.ovKey) { const el = ov.querySelectorAll('input')[keep]; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+    if (keep >= 0 && key === ui.ovKey) { const el = ov.querySelectorAll('input')[keep]; if (el) { el.focus(); if (el.type === 'text') el.setSelectionRange(el.value.length, el.value.length); } }
   }
+  syncSound();
   ui.ovKey = key;
   ov.classList.toggle('hidden', !html);
 }
@@ -1678,8 +1688,8 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.name !== undefined) ui.names[+t.dataset.name] = t.value;
   if (t.dataset.oname !== undefined) ui.oname = t.value;
-  if (t.dataset.volume !== undefined) { Music.setVolume(t.value); renderTop(); }
-  if (t.dataset.fx !== undefined) { Music.setFxVolume(t.value); renderTop(); }
+  if (t.dataset.volume !== undefined) { Music.setVolume(t.value); renderTop(); syncSound(); }
+  if (t.dataset.fx !== undefined) { Music.setFxVolume(t.value); renderTop(); syncSound(); }
   if (t.dataset.ocode !== undefined) {
     ui.ocode = Net.cleanCode(t.value);
     const b = document.querySelector('[data-act=joinRoom]');

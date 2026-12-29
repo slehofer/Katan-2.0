@@ -520,7 +520,7 @@ body.drawerOpen #viewBtns { right: 362px; }
 .musicBtn.off { opacity: .6; }
 .musicRow { display: flex; align-items: center; gap: 8px 16px; margin-top: 12px; flex-wrap: wrap; }
 .musicRow label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.musicRow input[type=range] { width: 130px; accent-color: var(--accent); }
+.musicRow input[type=range] { width: 130px; padding: 0; accent-color: var(--accent); }
 
 /* ---------- phase 3: flying resource cards, confetti */
 .flyCard {
@@ -648,6 +648,7 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
   .buySec .piece > .cost { display: flex; align-self: start; font-size: 9.5px; letter-spacing: -1.5px; min-height: 0; overflow: hidden; max-width: 100%; white-space: nowrap; }
   .buySec .piece > .cost .cost { display: inline; }
   .musicBtn { display: none; }   /* sound is in the menu */
+  .musicRow input[type=range] { height: 32px; }   /* easier to catch with a finger */
   .chip { padding: 2px 6px 2px 5px; gap: 4px; }
   .chip .vp { padding: 1px 6px; }
   .chip.active .nm { max-width: 70px; }

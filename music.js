@@ -13,9 +13,13 @@ const Music = (() => {
 
   // ---------------------------------------------------------------- the music
   const TRACKS = ['the-bards-tale', 'minstrel-dance', 'the-old-tower-inn', 'kings-feast'].map(n => `music/${n}.mp3`);
-  const SONG_GAIN = 1.5;            // the slider times this: as loud as the old music at the same setting
-  let song = null, order = [], fade = null;
-  const songVolume = () => Math.min(1, pref.vol * SONG_GAIN);
+  let song = null, songGain = null, order = [], fade = null;
+  // the slider's 0..1 as a loudness: steeper up to the usual setting (0.4), and full only at the very end
+  const songVolume = () => Math.min(pref.vol * 1.5, 0.6 + (pref.vol - 0.4) / 1.5);
+  // iPhones and iPads ignore a page that sets an audio element's volume, so there the music goes
+  // through a gain of our own. (Not from a file:// page, where the browser would silence it.)
+  const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+  function setLevel(v) { if (songGain) songGain.gain.value = v; else if (song) song.volume = v; }
   function shuffle() {                              // a new order, never starting with the track just heard
     const last = order[order.length - 1];
     do {
@@ -23,30 +27,38 @@ const Music = (() => {
       for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
     } while (TRACKS.length > 1 && order[0] === last);
   }
-  function fadeIn(a, secs) {                        // ease the music in rather than starting it at full
+  function fadeIn(secs) {                           // ease the music in rather than starting it at full
     clearInterval(fade);
     const t0 = performance.now();
-    a.volume = 0;
+    setLevel(0);
     fade = setInterval(() => {
       const k = Math.min(1, (performance.now() - t0) / (secs * 1000));
-      a.volume = songVolume() * k;
+      setLevel(songVolume() * k);
       if (k >= 1) clearInterval(fade);
     }, 50);
   }
   let failures = 0;
   function nextSong() {
     if (!order.length) shuffle();
-    const i = order.shift();
-    if (song) { song.pause(); song.removeAttribute('src'); song.load(); }
-    song = new Audio(TRACKS[i]);
+    const src = TRACKS[order.shift()];
+    if (song) { song.src = src; return; }           // the same player for every track: a phone lets only one the player has started go on by itself
+    song = new Audio(src);
     song.preload = 'auto';
+    if (IOS && ctx && location.protocol !== 'file:') {
+      try {
+        const node = ctx.createMediaElementSource(song);
+        songGain = ctx.createGain();
+        node.connect(songGain); songGain.connect(ctx.destination);
+        if (navigator.audioSession) navigator.audioSession.type = 'playback';   // as before: the ring/silent switch doesn't mute the music
+      } catch (e) { songGain = null; }
+    }
     song.addEventListener('ended', () => { failures = 0; setTimeout(() => { if (pref.on && !document.hidden) { nextSong(); startSong(); } }, 1500); });
     // a track that can't be played (missing file, no codec): try the next, but don't spin forever
     song.addEventListener('error', () => { if (++failures < TRACKS.length) { nextSong(); if (pref.on) startSong(); } });
   }
   function startSong() {
     if (!song) nextSong();
-    fadeIn(song, song.currentTime ? 1 : 2.5);
+    fadeIn(song.currentTime ? 1 : 2.5);
     song.play().catch(() => {});
   }
 
@@ -243,12 +255,18 @@ const Music = (() => {
     if (song) song.pause();
   }
 
-  // the first click or key press anywhere starts the music
+  // The first click, tap or key press anywhere starts the sound. A phone doesn't count a finger
+  // going down as permission, only one lifted again, so keep trying until everything really plays.
+  const UNLOCK = ['pointerdown', 'pointerup', 'click', 'keydown'];
   function unlock() {
-    play();
-    if (song || !pref.on) ['pointerdown', 'keydown'].forEach(ev => window.removeEventListener(ev, unlock, true));
+    if (!pref.on) return;
+    const playing = song && !song.paused, live = !ctx || ctx.state === 'running';
+    if (playing && live) { UNLOCK.forEach(ev => window.removeEventListener(ev, unlock, true)); return; }
+    if (!ctx) setup();
+    if (ctx && ctx.state !== 'running') ctx.resume().then(applyAmbience).catch(() => {});
+    if (!playing) startSong();
   }
-  ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, unlock, true));
+  UNLOCK.forEach(ev => window.addEventListener(ev, unlock, true));
 
   // quiet while the page is in the background (another tab, phone locked); the track waits
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (ctx || song) play(); });
@@ -262,7 +280,7 @@ const Music = (() => {
     },
     setVolume(v) {
       pref.vol = Math.max(0, Math.min(1, +v || 0)); save();
-      if (song) { clearInterval(fade); song.volume = songVolume(); }
+      clearInterval(fade); setLevel(songVolume());
       if (pref.vol > 0 && !pref.on) { pref.on = true; save(); play(); }
     },
     get fxVolume() { return pref.fx; },
