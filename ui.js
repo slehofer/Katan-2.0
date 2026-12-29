@@ -27,6 +27,7 @@ const ui = {
   seenTurn: null, seenRoll: null,
   online: null,                       // { code, room, seat, unwatch } while in an online room
   oname: '', ocode: '', notice: '', connected: true,
+  menuTab: null,                      // start panel: 'local' or 'online' (null = whichever fits)
 };
 const resIcon = r => RES_INFO[r].icon;
 const costHtml = c => RES.filter(r => c[r]).map(r => `<span class="cost">${c[r] > 1 ? c[r] : ''}${resIcon(r)}</span>`).join('');
@@ -514,7 +515,7 @@ function rulesHtml() {
   <p><b>Longest Road (2 VP):</b> the first player with an unbroken road of 5 or more. Another player takes it only with a longer road. <b>Largest Army (2 VP):</b> the first player to play 3 Knights. Another player takes it by playing more.</p>
   <p>Pieces per player: 15 roads, 5 villages, 4 towns. The bank holds 19 of each resource (24 on the big island). If the bank can't pay everyone owed a resource, nobody gets that resource (unless only one player is owed it).</p>
   <h3>Seasons and weather</h3>
-  <p>Every ${ROUNDS_PER_SEASON} rounds the season changes, starting with spring, and every round brings new weather. Whoever starts the game decides what they do: <b>Off</b>, <b>Looks only</b> (the island changes, the rules don't), or <b>Affects play</b>:</p>
+  <p>Every ${ROUNDS_PER_SEASON} rounds the season changes, starting with spring, and every round brings new weather. Whoever starts the game decides what they do: <b>Off</b>, <b>For looks</b> (the island changes, the rules don't), or <b>Affects play</b>:</p>
   <ul>${SEASONS.map(s => `<li>${s.icon} <b>${s.name}:</b> ${s.effect}</li>`).join('')}
     ${Object.values(WEATHER).filter(w => w.effect).map(w => `<li>${w.icon} <b>${w.name}:</b> ${w.effect}</li>`).join('')}
     <li>Clear skies, rain and snow change nothing.</li></ul>
@@ -532,23 +533,32 @@ const resOptions = (sel, filter) => RES.filter(r => !filter || filter(r)).map(r 
 
 // The game options: fair map, seasons and weather, how the island looks. Shown in the menu for a
 // game on this PC, and in the lobby of an online room, where only the host can change them.
-// Map: random, fair, or the island made in the map editor (✏️ opens it)
-function mapSeg(o, canEdit) {
-  const now = o.map === 'mine' ? 'mine' : o.fair ? 'fair' : 'random';
-  const b = (v, label, tip) => `<button class="small ${now === v ? 'primary' : ''}" ${canEdit ? `data-act="setMap" data-v="${v}"` : 'disabled'} title="${esc(tip)}">${label}</button>`;
-  return `<div class="seg">${b('random', 'Random', 'Tiles and numbers at random (red 6 and 8 never touch)')}${b('fair', 'Fair', 'Same tiles kept apart, no corner too rich, good numbers shared fairly')}${b('mine', 'My island', 'The island you made in the map editor')}</div>
-    ${canEdit ? '<button class="small" data-act="openEditor" title="Make your own island">✏️ Edit</button>' : ''}`;
+// Map: random, fair, or the island made in the map editor (Edit… opens it)
+const MAP_CHOICES = [['random', 'Random', 'Tiles and numbers fall where they may.'],
+  ['fair', 'Fair', 'Good numbers and equal tiles are spread out evenly.'],
+  ['mine', 'My own', 'The island you made in the map editor.']];
+const WEATHER_CHOICES = [['off', 'Off', 'Always a clear summer.'],
+  ['look', 'For looks', 'Seasons change how the island looks, not the rules.'],
+  ['play', 'Affects play', 'Winter freezes the Fields, storms close the harbours.']];
+const BETWEEN_CHOICES = [[true, 'Build', 'After each turn, everyone else may build and buy cards.'],
+  [false, 'Off', 'You only build on your own turn.']];
+// One option: its name, the choices, and a line that explains the one that is chosen
+// (tooltips alone would not help on a phone).
+function optHtml(label, now, choices, attrs, canEdit, extra = '') {
+  const chosen = choices.find(c => String(c[0]) === String(now)) || choices[0];
+  return `<div class="optRow" role="group" aria-label="${label}"><span class="optLbl">${label}</span>
+    <div class="seg ${choices.length === 4 ? 'four' : ''}">${choices.map(([v, name, tip]) => { const on = v === chosen[0];
+      return `<button class="small ${on ? 'primary' : ''}" aria-pressed="${on}" ${canEdit ? `${attrs} data-v="${v}"` : 'disabled'} title="${esc(tip || '')}">${name}</button>`; }).join('')}${extra}</div>
+    ${chosen[2] ? `<span class="optTip">${chosen[2]}</span>` : ''}</div>`;
 }
 function optsHtml(o, canEdit, big) {
-  const seg = (k, choices) => `<div class="seg">${choices.map(([v, label, tip]) => {
-    const on = String(o[k]) === String(v);
-    return `<button class="small ${on ? 'primary' : ''}" ${canEdit ? `data-act="setOpt" data-k="${k}" data-v="${v}"` : 'disabled'} title="${esc(tip || '')}">${label}</button>`;
-  }).join('')}</div>`;
+  const opt = (label, k, choices) => optHtml(label, o[k], choices, `data-act="setOpt" data-k="${k}"`, canEdit);
   return `<div class="opts">
-    <div class="optRow"><span class="optLbl">⚖️ Map</span>${mapSeg(o, canEdit)}</div>
-    <div class="optRow"><span class="optLbl">🌦 Weather</span>${seg('weather', [['off', 'Off', 'Always clear summer'], ['look', 'Looks only', 'Seasons and weather change the island, not the rules'], ['play', 'Affects play', 'Winter freezes the Fields, storms close the harbours, and more (see Rules)']])}</div>
-    <div class="optRow"><span class="optLbl">🏝 Island</span>${seg('theme', Object.entries(THEMES).map(([k, t]) => [k, t.name]))}</div>
-    ${big ? `<div class="optRow"><span class="optLbl">🔨 Between turns</span>${seg('between', [[true, 'Build', 'After each turn the others may build and buy cards, one after another'], [false, 'Off', 'Only build on your own turn']])}</div>` : ''}
+    ${opt('Landscape', 'theme', Object.entries(THEMES).map(([k, t]) => [k, t.name]))}
+    ${optHtml('Map', o.map === 'mine' ? 'mine' : o.fair ? 'fair' : 'random', MAP_CHOICES, 'data-act="setMap"', canEdit,
+      canEdit ? '<button class="small link" data-act="openEditor" title="Make your own island">Edit…</button>' : '')}
+    ${opt('Weather', 'weather', WEATHER_CHOICES)}
+    ${big ? opt('Between turns', 'between', BETWEEN_CHOICES) : ''}
   </div>`;
 }
 // ================================================================ tutorial and tips
@@ -658,7 +668,7 @@ const COACH_ACTIONS = {
 
 // ================================================================ map editor
 // Paint your own island in 2D: pick a terrain or a number, then click tiles. One island is kept
-// on this device for each size; choose "My island" under Map to play on it (online too, as host).
+// on this device for each size; choose "My own" under Map to play on it (online too, as host).
 const MAP_KEY = 'hexhold-map-';
 const TERRAIN_COLOR = { forest: '#2f6b35', hills: '#b4562f', pasture: '#8cc35a', fields: '#e2c04a', mountains: '#8a8f98', desert: '#dcc68f' };
 const TERRAIN_ICON = { forest: '🌲', hills: '🧱', pasture: '🐑', fields: '🌾', mountains: '⛰️', desert: '🏜️' };
@@ -668,7 +678,7 @@ function loadMap(big) {
 // work on the geometry of the other island for a moment (the editor can show either size)
 function withGeo(big, fn) { const keep = GEO; GEO = makeGeo(big); try { return fn(); } finally { GEO = keep; } }
 const randomMap = big => withGeo(big, () => genMap(false));
-// options for a new game: a "My island" choice brings the saved island of the right size along
+// options for a new game: a "My own" choice brings the saved island of the right size along
 function withMap(o, big) {
   if (o.map !== 'mine') return o;
   const m = loadMap(big);
@@ -761,7 +771,7 @@ const ED_ACTIONS = {
     try { localStorage.setItem(MAP_KEY + (e.big ? 'big' : 'normal'), JSON.stringify(e.tiles)); } catch (x) { /* storage unavailable */ }
     ui.modal = e.back; ui.ed = null;
     setOpts({ map: 'mine' });
-    toast(`Saved. New ${e.big ? '5–6 player ' : ''}games use your island while “My island” is chosen.`);
+    toast(`Saved. New ${e.big ? '5–6 player ' : ''}games use your island while “My own” is chosen.`);
   },
 };
 
@@ -774,55 +784,67 @@ const colorDot = (c, act, i, tip) => act
   ? `<button class="dot pick" style="--pc:${COLORS[c]}" data-act="${act}" data-i="${i}" title="${esc(tip || `${COLOR_NAMES[c]}: click for another colour`)}"></button>`
   : `<span class="dot" style="--pc:${COLORS[c]}" title="${COLOR_NAMES[c]}"></span>`;
 
-function menuHtml() {
-  const m = ui.modal, saved = loadSave(), canContinue = saved && saved.phase !== 'over';
-  const inputs = [];
+// The start panel is a page of a manuscript (drawn by tools/manuscript.py): a title, then either
+// "On this device" (players, island, start) or "Online" (your name, open or join a room), and
+// the quieter settings at the foot.
+const pageTitle = tagline => `<header class="msTitle"><h2 aria-label="Hexhold"><span class="msH" aria-hidden="true"></span><span aria-hidden="true">exhold</span></h2>
+    <p>${tagline}</p></header>`;
+const secHead = (title, tone = '') => `<h3 class="msHead ${tone}">${title}</h3>`;
+
+function localHtml() {
+  const saved = loadSave(), canContinue = saved && saved.phase !== 'over';
+  const rows = [];
   for (let i = 0; i < ui.count; i++) {
     const b = ui.bots[i];
-    inputs.push(`<div class="row">${colorDot(ui.colors[i], 'pickColor', i)}
-      <input data-name="${i}" maxlength="16" placeholder="${b ? BOT_NAMES[i] : `Player ${i + 1}`}" value="${esc(ui.names[i])}">
-      <button class="small botBtn ${b ? 'on' : ''}" data-act="toggleBot" data-i="${i}" title="Click to switch between a person, a normal computer player and an easy one">${b ? `🤖 ${BOT_LEVELS[b]}` : '👤 Person'}</button></div>`);
+    rows.push(`<div class="row">${colorDot(ui.colors[i], 'pickColor', i)}
+      <input data-name="${i}" maxlength="16" aria-label="Name of player ${i + 1}" placeholder="${b ? BOT_NAMES[i] : `Player ${i + 1}`}" value="${esc(ui.names[i])}">
+      <select data-bot="${i}" aria-label="Who plays seat ${i + 1}">${[['', 'Person'], ['normal', 'Computer'], ['easy', 'Easy computer']].map(([v, l]) => `<option value="${v}" ${v === b ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`);
   }
-  let online;
-  if (!Net.available) {
-    online = `<p class="hint">Online play isn't switched on for this copy of the game yet.</p>`;
-  } else if (ui.online) {
-    online = `<p>You're in room <b class="roomCode small">${ui.online.code}</b>.</p>
-      <div class="row"><button class="primary" data-act="closeModal">Back to the room</button><button data-act="leaveRoom">Leave room</button></div>`;
-  } else {
-    online = `<p class="hint">Everyone plays on their own phone, tablet or computer.</p>
-      <div class="row"><input data-oname maxlength="16" placeholder="Your name" value="${esc(ui.oname)}" style="flex:1"></div>
-      <div class="row"><button class="primary" data-act="createRoom">Create a room</button></div>
-      <div class="row"><input data-ocode maxlength="5" placeholder="Code" value="${esc(ui.ocode)}" style="width:110px;text-transform:uppercase">
-        <button data-act="joinRoom" ${ui.ocode ? 'class="primary"' : ''}>Join</button></div>`;
-  }
-  return `<div class="modal wide">
-    <h2>⬢ Hexhold</h2>
-    <p>Settle an island: roll for resources, build roads, villages and towns, trade, and race to ${WIN_VP} victory points.</p>
-    ${ui.notice ? `<p class="notice">${esc(ui.notice)}</p>` : ''}
-    <div class="learnRow"><button class="primary" data-act="tutorial">🎓 Learn to play</button>
-      <span class="hint">A guided first game against one easy computer player.</span>
-      <span class="tipsSeg">💡 Tips <span class="seg">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button class="small ${(tipsOn() ? 'on' : 'off') === v ? 'primary' : ''}" data-act="setTips" data-v="${v}" title="${v === 'on' ? 'Short tips the first time something comes up' : 'No tips'}">${l}</button>`).join('')}</span></span></div>
-    <div class="menuCols">
-      <div class="box"><h4>🖥 Everyone on this PC</h4>
-        <div class="row">Players:
-          ${[2, 3, 4, 5, 6].map(n => `<button class="small ${n === ui.count ? 'primary' : ''}" data-act="setCount" data-n="${n}" ${n > 4 ? 'title="5–6 players play on the big island"' : ''}>${n}</button>`).join('')}
-        </div>
-        <div class="playerInputs">${inputs.join('')}</div>
-        ${ui.count > 4 ? '<p class="hint">The big island: 30 tiles, more harbours and cards.</p>' : ''}
-        ${optsHtml(ui.opts, true, ui.count > 4)}
-        <div class="row">
-          ${canContinue ? '<button data-act="continue">Continue saved game</button>' : ''}
-          <button class="primary" data-act="start">Start</button>
-        </div></div>
-      <div class="box"><h4>🌐 Online, each on their own device</h4>${online}</div>
+  return `<div class="msCols">
+      <section>${secHead('Players')}
+        <div class="optRow" role="group" aria-label="How many players"><span class="optLbl">How many?</span>
+          <div class="seg howMany">${[2, 3, 4, 5, 6].map(n => `<button class="small ${n === ui.count ? 'primary' : ''}" aria-pressed="${n === ui.count}" data-act="setCount" data-n="${n}">${n}</button>`).join('')}</div>
+          ${ui.count > 4 ? '<span class="optTip">You will play on the big island: 30 tiles, more harbours and cards.</span>' : ''}</div>
+        <div class="playerInputs">${rows.join('')}</div>
+        <p class="hint">Click a shield to change its colour.</p></section>
+      <section>${secHead('The Island', 'blue')}${optsHtml(ui.opts, true, ui.count > 4)}</section>
     </div>
-    <div class="musicRow"><button class="small" data-act="music"></button>
-      <label>🎵 Music <input type="range" data-volume min="0" max="1" step="0.05" aria-label="Music volume"></label>
-      <label>🔔 Effects <input type="range" data-fx min="0" max="1" step="0.05" aria-label="Sound effects volume"></label></div>
-    <div class="footer">
-      ${(S || ui.online) && m === 'menu' ? '<button data-act="closeModal">Cancel</button>' : ''}
-      <button data-act="rules">Rules</button>
+    <div class="msStart">
+      <button class="primary seal" data-act="start">Start the game</button>
+      ${canContinue ? '<button data-act="continue">Continue saved game</button>' : ''}</div>`;
+}
+function onlineHtml() {
+  if (!Net.available) return `<div class="msCols one"><section>${secHead('Online')}<p>Online play isn't switched on for this copy of the game yet.</p></section></div>`;
+  if (ui.online) {
+    return `<div class="msCols one"><section>${secHead('Your Room')}<p>You're in room <b class="roomCode small">${ui.online.code}</b>.</p>
+      <div class="row"><button class="primary" data-act="closeModal">Back to the room</button><button data-act="leaveRoom">Leave room</button></div></section></div>`;
+  }
+  return `<div class="msCols one"><section>${secHead('Your Name')}
+      <p class="hint">Everyone plays on their own phone, tablet or computer.</p>
+      <div class="row"><input data-oname maxlength="16" aria-label="Your name" placeholder="Your name" value="${esc(ui.oname)}"></div></section></div>
+    <div class="msCols">
+      <section>${secHead('Open a Room', 'blue')}<p class="hint">You choose the island and invite your friends with a link.</p>
+        <div class="row"><button class="${ui.ocode ? '' : 'primary'}" data-act="createRoom">Create a room</button></div></section>
+      <section>${secHead('Join a Room', 'blue')}<p class="hint">Type the 5-letter code a friend sent you.</p>
+        <div class="row"><input class="code" data-ocode maxlength="5" aria-label="Room code" placeholder="Code" value="${esc(ui.ocode)}">
+          <button data-act="joinRoom" class="${ui.ocode ? 'primary' : ''}">Join</button></div></section>
+    </div>`;
+}
+function menuHtml() {
+  const tab = ui.menuTab || (ui.online || ui.ocode ? 'online' : 'local');
+  const tips = tipsOn() ? 'on' : 'off';
+  return `<div class="modal wide manuscript">
+    ${pageTitle(`Settle an island, trade, build, and be the first to ${WIN_VP} points.`)}
+    ${ui.notice ? `<p class="notice">${esc(ui.notice)}</p>` : ''}
+    <div class="msLearn"><span>New to the game?</span><button data-act="tutorial" title="A guided first game against one easy computer player">Learn to play</button><button data-act="rules">Read the rules</button></div>
+    <div class="msTabs" role="group" aria-label="Where to play">${[['local', 'On this device'], ['online', 'Online']].map(([v, l]) => `<button class="${v === tab ? 'on' : ''}" aria-pressed="${v === tab}" data-act="menuTab" data-v="${v}">${l}</button>`).join('')}</div>
+    ${tab === 'online' ? onlineHtml() : localHtml()}
+    <div class="msFoot" role="group" aria-label="Sound and tips">
+      <span class="optRow"><span class="optLbl">Sound</span><button class="small" data-act="music"></button></span>
+      <label class="optRow"><span class="optLbl">Music</span><input type="range" data-volume min="0" max="1" step="0.05" aria-label="Music volume"></label>
+      <label class="optRow"><span class="optLbl">Effects</span><input type="range" data-fx min="0" max="1" step="0.05" aria-label="Sound effects volume"></label>
+      <span class="optRow"><span class="optLbl">Tips</span><button class="small" data-act="setTips" data-v="${tips === 'on' ? 'off' : 'on'}" aria-pressed="${tips === 'on'}" title="Short tips the first time something comes up">${tips === 'on' ? 'On' : 'Off'}</button></span>
+      ${(S || ui.online) && ui.modal === 'menu' ? `<button class="small back" data-act="closeModal">Back to the ${S ? 'game' : 'room'}</button>` : ''}
     </div></div>`;
 }
 
@@ -847,17 +869,17 @@ function roomLink(code) {
 
 function lobbyHtml() {
   const o = ui.online, room = o.room;
-  if (room === undefined) return `<div class="modal"><h2>Connecting…</h2><p>Opening room <b>${o.code}</b>.</p>
+  if (room === undefined) return `<div class="modal manuscript"><h2 class="msPlain">Connecting…</h2><p>Opening room <b>${o.code}</b>.</p>
     <div class="footer"><button data-act="leaveRoom">Cancel</button></div></div>`;
   const host = room.host === Net.myId;
   const colors = seatColors(room.seats);
   const seats = Array.from({ length: MAX_PLAYERS }, (_, i) => {
     const s = room.seats[i];
     if (!s) return host && i === room.seats.length
-      ? `<div class="seat empty"><button class="small" data-act="addBot" title="Fill this seat with a computer player">🤖 Add computer</button></div>`
+      ? `<div class="seat empty"><button class="small" data-act="addBot" title="Fill this seat with a computer player">Add a computer</button></div>`
       : `<div class="seat empty"><span class="hint">Free seat</span></div>`;
     if (s.bot) {
-      return `<div class="seat bot">${colorDot(colors[i], null, i)}<b>${esc(s.name)}</b><span class="vpTag">🤖 ${BOT_LEVELS[s.bot] || 'Normal'}</span>
+      return `<div class="seat bot">${colorDot(colors[i], null, i)}<b>${esc(s.name)}</b><span class="vpTag">${s.bot === 'easy' ? 'Easy computer' : 'Computer'}</span>
         ${host ? `<span class="botCtl"><button class="small" data-act="botLevel" data-i="${i}" title="Switch between normal and easy">Level</button><button class="small" data-act="removeBot" data-i="${i}" title="Remove this computer player">✕</button></span>` : ''}</div>`;
     }
     const mine = s.id === Net.myId;
@@ -866,14 +888,16 @@ function lobbyHtml() {
   }).join('');
   const ro = { ...DEFAULT_OPTS, ...(room.opts || {}) };
   const hostName = (room.seats.find(s => s.id === room.host) || {}).name || 'the host';
-  return `<div class="modal">
-    <h2>Room <span class="roomCode">${o.code}</span></h2>
+  return `<div class="modal manuscript">
+    <h2 class="msPlain">Room <span class="roomCode">${o.code}</span></h2>
     <p>Send your friends this link, or tell them the code:</p>
     <div class="row"><input readonly value="${esc(roomLink(o.code))}" style="flex:1" data-select>
       <button data-act="copyLink">Copy link</button></div>
+    ${secHead('Players')}
     <div class="seats">${seats}</div>
     ${room.seats.length > 4 ? '<p class="hint">5–6 players: you will play on the big island.</p>' : ''}
-    <div class="box"><h4>Game options${host ? '' : ` <span class="hint">· ${esc(hostName)} chooses</span>`}</h4>${optsHtml(ro, host, room.seats.length > 4)}</div>
+    ${secHead('The Island', 'blue')}
+    ${host ? '' : `<p class="hint">${esc(hostName)} chooses these.</p>`}${optsHtml(ro, host, room.seats.length > 4)}
     <div class="footer"><button data-act="leaveRoom">Leave</button>
       ${host
         ? `<span class="hint">${room.seats.length < 2 ? 'Waiting for at least one more player…' : 'Everyone in? Then start.'}</span>
@@ -885,9 +909,11 @@ function lobbyHtml() {
 // The menu's sound row is filled in here rather than in its HTML: a changed volume would otherwise
 // count as a changed menu, and the next redraw would replace the slider under the player's finger.
 function syncSound() {
-  const row = document.querySelector('.musicRow');
+  const row = document.querySelector('.msFoot');
   if (!row) return;
-  row.querySelector('button').textContent = Music.on ? '🔊 Sound on' : '🔇 Sound off';
+  const b = row.querySelector('[data-act=music]');
+  b.textContent = Music.on ? 'On' : 'Off';
+  b.setAttribute('aria-pressed', !!Music.on);
   row.querySelector('[data-volume]').value = Music.on ? Music.volume : 0;
   row.querySelector('[data-fx]').value = Music.on ? Music.fxVolume : 0;
 }
@@ -980,14 +1006,16 @@ function renderOverlay() {
       <div class="footer"><button data-act="closeModal">Cancel</button></div></div>`;
   }
   // only redraw a dialog when it changed, and only animate it when a new one opens (no blinking)
-  const key = html ? (html.match(/<h2>.*?<\/h2>|class="winner">[^<]*/) || [html.slice(0, 60)])[0] : null;
+  const key = html ? (html.match(/<h2[^>]*>.*?<\/h2>|class="winner">[^<]*/) || [html.slice(0, 60)])[0] : null;
   if (html !== ui.ovHtml) {
     const focused = document.activeElement && ov.contains(document.activeElement) ? document.activeElement : null;
-    const keep = focused && focused.matches('input') ? [...ov.querySelectorAll('input')].indexOf(focused) : -1;
+    const keep = focused && focused.matches('input, select') ? [...ov.querySelectorAll('input, select')].indexOf(focused) : -1;
+    const top = key === ui.ovKey && ov.firstElementChild ? ov.firstElementChild.scrollTop : 0;
     ov.innerHTML = html; ui.ovHtml = html;
     const md = ov.querySelector('.modal');
     if (md && key !== ui.ovKey) md.classList.add('appear');
-    if (keep >= 0 && key === ui.ovKey) { const el = ov.querySelectorAll('input')[keep]; if (el) { el.focus(); if (el.type === 'text') el.setSelectionRange(el.value.length, el.value.length); } }
+    if (md && top) md.scrollTop = top;
+    if (keep >= 0 && key === ui.ovKey) { const el = ov.querySelectorAll('input, select')[keep]; if (el) { el.focus({ preventScroll: true }); if (el.type === 'text') el.setSelectionRange(el.value.length, el.value.length); } }
   }
   syncSound();
   ui.ovKey = key;
@@ -1544,12 +1572,7 @@ const ACTIONS = {
   setMap: d => setOpts({ fair: d.v === 'fair', map: d.v === 'mine' ? 'mine' : 'random' }),
   ...ED_ACTIONS,
   ...COACH_ACTIONS,
-  toggleBot: d => {
-    const i = +d.i, order = ['', 'normal', 'easy'];
-    ui.bots[i] = order[(order.indexOf(ui.bots[i]) + 1) % order.length];
-    try { localStorage.setItem('hexhold-bots', JSON.stringify(ui.bots)); } catch (e) { /* storage unavailable */ }
-    render();
-  },
+  menuTab: d => { ui.menuTab = d.v; render(); },
   // the host fills empty seats in the lobby with computer players (their moves run on the host's device)
   addBot: () => lobbyEdit(r => {
     if (r.seats.length >= MAX_PLAYERS) return;
@@ -1678,6 +1701,11 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.dataset.fx !== undefined) { Music.sfx("village"); return; }     // let the player hear the new level
+  if (e.target.dataset.bot !== undefined) {                                   // start panel: a person or a computer
+    ui.bots[+e.target.dataset.bot] = e.target.value;
+    try { localStorage.setItem('hexhold-bots', JSON.stringify(ui.bots)); } catch (x) { /* storage unavailable */ }
+    render(); return;
+  }
   const f = e.target.dataset.field;
   if (!f || !ui.modal) return;
   if (f === 'partner') { ui.modal.partner = +e.target.value; ui.modal.get = emptyRes(); }
@@ -1706,7 +1734,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.ocode !== undefined) { ACTIONS.joinRoom(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.oname !== undefined) { ui.ocode ? ACTIONS.joinRoom() : createRoom(); return; }
-  if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON') { e.preventDefault(); roll(); }
+  if ((e.key === ' ' || e.key === 'Enter') && !['INPUT', 'BUTTON', 'SELECT'].includes(e.target.tagName)) { e.preventDefault(); roll(); }
 });
 
 // ================================================================ start

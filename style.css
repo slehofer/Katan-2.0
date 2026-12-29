@@ -372,9 +372,6 @@ body.drawerOpen #viewBtns { right: 362px; }
 .playerInputs .row input { flex: 1; }
 
 /* ---------- menu and online rooms ---------- */
-.menuCols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 10px; }
-.menuCols .box { display: flex; flex-direction: column; gap: 2px; }
-.menuCols .box h4 { font-size: 12px; }
 .notice { background: rgba(224, 151, 58, .14); border: 1px solid rgba(224, 151, 58, .5); border-radius: 9px; padding: 8px 11px; color: #f4dcb5 !important; }
 .roomCode { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 3px; color: #f0b866; background: rgba(0, 0, 0, .3); border-radius: 8px; padding: 1px 8px; }
 .roomCode.small { font-size: 15px; letter-spacing: 2px; }
@@ -500,8 +497,6 @@ body.drawerOpen #viewBtns { right: 362px; }
   .scBig .of { font-size: 14px; }
   .scBar i { height: 5px; }
   .chip .badge { display: none; }   /* already counted in the points */
-  .menuCols { grid-template-columns: minmax(0, 1fr); }
-  .playerInputs .botBtn { min-width: 0; padding: 5px 7px; }
   .seats { grid-template-columns: 1fr; }
   .brand { display: flex !important; }
   .brand > :not(.net):not(.wx) { display: none; }
@@ -518,9 +513,6 @@ body.drawerOpen #viewBtns { right: 362px; }
 
 /* ---------- music */
 .musicBtn.off { opacity: .6; }
-.musicRow { display: flex; align-items: center; gap: 8px 16px; margin-top: 12px; flex-wrap: wrap; }
-.musicRow label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.musicRow input[type=range] { width: 130px; padding: 0; accent-color: var(--accent); }
 
 /* ---------- phase 3: flying resource cards, confetti */
 .flyCard {
@@ -556,13 +548,10 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
 .chips.many .chip:not(.active) .nm { max-width: 70px; }
 
 /* ---------- Phase 5: computer players ---------- */
-.botBtn { min-width: 98px; white-space: nowrap; }
-.botBtn.on { background: rgba(90, 130, 200, .3); border-color: rgba(140, 180, 255, .55); }
 .seat.bot { border-style: solid; border-color: rgba(140, 180, 255, .35); }
 .seat .botCtl { margin-left: auto; display: flex; gap: 4px; }
 .playerInputs .row { flex-wrap: nowrap; margin: 6px 0; }
 .playerInputs .row input { min-width: 0; }
-.botBtn { min-width: 92px; padding: 5px 8px; }
 
 /* ---------------------------------------------------------------- map editor */
 .modal.wide.editor { width: min(980px, 96vw); }
@@ -596,10 +585,6 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
 }
 
 /* ---------------------------------------------------------------- tutorial coach and tips */
-.learnRow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(224, 151, 58, .12); border: 1px solid rgba(224, 151, 58, .4); }
-.learnRow > button { font-size: 16px; padding: 9px 16px; }
-.learnRow .hint { flex: 1; min-width: 160px; margin: 0; }
-.tipsSeg { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 #coach { position: fixed; z-index: 7; left: calc(var(--left-w, 0px) + 12px); bottom: calc(var(--dock-h) + 22px); width: min(360px, calc(100vw - 24px)); }
 #coach .coachCard { background: rgba(24, 16, 8, .95); border: 2px solid var(--accent); border-radius: 14px; padding: 11px 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); animation: pop .3s ease-out; text-align: left; }
 #coach .coachCard.tip { border-width: 1px; }
@@ -648,7 +633,7 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
   .buySec .piece > .cost { display: flex; align-self: start; font-size: 9.5px; letter-spacing: -1.5px; min-height: 0; overflow: hidden; max-width: 100%; white-space: nowrap; }
   .buySec .piece > .cost .cost { display: inline; }
   .musicBtn { display: none; }   /* sound is in the menu */
-  .musicRow input[type=range] { height: 32px; }   /* easier to catch with a finger */
+  .msFoot input[type=range] { height: 32px; }   /* easier to catch with a finger */
   .chip { padding: 2px 6px 2px 5px; gap: 4px; }
   .chip .vp { padding: 1px 6px; }
   .chip.active .nm { max-width: 70px; }
@@ -674,4 +659,140 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
   #dock { left: auto; right: 6px; bottom: 6px; width: 340px; }
   #boardHint { right: 352px; }
   #toast { left: calc((100vw - 346px) / 2); }
+}
+
+/* ---------------------------------------------------------------- the start panel and the room
+   lobby: a page of an illuminated manuscript. The art comes from tools/manuscript.py; the fonts
+   (both under the Open Font License) from the same CDN as three.js, with local ones as a fallback. */
+@font-face { font-family: "Uncial Antiqua"; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource/uncial-antiqua@5.3.1/files/uncial-antiqua-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: Almendra; font-weight: 400; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource/almendra@5.3.1/files/almendra-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: Almendra; font-weight: 700; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource/almendra@5.3.1/files/almendra-latin-700-normal.woff2) format("woff2"); }
+.manuscript {
+  --ink: #3a2412; --ink-soft: #6b4d2c; --red: #a62e20; --blue: #274b92; --rule: rgba(107, 66, 24, .38);
+  --text: var(--ink); --muted: var(--ink-soft); --bw: 58px;
+  --title: "Uncial Antiqua", Luminari, "Palatino Linotype", Palatino, serif;
+  color: var(--ink); font-family: Almendra, "Palatino Linotype", Palatino, "Book Antiqua", serif; font-size: 18px; line-height: 1.3;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(120, 72, 22, .3) 100%), url(textures/ms_parchment.svg) #f0e0ba;
+  background-origin: border-box;
+  border: var(--bw) solid transparent; border-radius: 3px;
+  border-image: url(textures/ms_border.svg) 80 / var(--bw) round;
+  padding: 14px 22px 10px;
+}
+.modal.manuscript { width: min(740px, 96vw); max-height: 96vh; }
+.modal.wide.manuscript { width: min(900px, 96vw); }
+.manuscript p, .manuscript li { color: var(--ink); line-height: 1.35; margin: 4px 0; }
+.manuscript .hint { color: var(--ink-soft); font-size: 16px; line-height: 1.3; }
+
+.msTitle { text-align: center; }
+.manuscript h2 { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; font: 400 58px/1 var(--title); color: var(--ink); }
+.manuscript h2.msPlain { font-size: 30px; justify-content: flex-start; gap: 12px; margin-bottom: 8px; color: var(--red); }
+.msH { width: 92px; height: 92px; flex: none; background: url(textures/ms_initial.svg) center / contain no-repeat; }
+.msTitle p { margin: 6px 0 0; font-size: 19px; }
+.msLearn { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; color: var(--ink-soft); }
+
+/* headings as a rubricator wrote them: coloured, with a painted first letter */
+.manuscript h3.msHead { display: flex; align-items: center; gap: 0; margin: 0 0 10px; font: 400 23px/1 var(--title); color: var(--red); }
+.modal.manuscript > .msHead { margin-top: 18px; }
+.manuscript h3.msHead.blue { color: var(--blue); }
+.manuscript h3.msHead::after { content: ""; flex: 1; height: 3px; margin-left: 12px; border: solid var(--rule); border-width: 1px 0; }
+
+/* buttons: ink on parchment; the chosen one is painted in */
+.manuscript button { background: rgba(255, 250, 232, .55); color: var(--ink); border: 1px solid rgba(90, 55, 20, .5); border-radius: 4px; padding: 6px 13px; }
+.manuscript button:hover:not(:disabled) { background: rgba(255, 252, 240, .95); border-color: var(--ink); }
+.manuscript button.small { font-size: 17px; padding: 4px 9px; }
+.manuscript button.primary { background: var(--blue); border-color: #16305f; color: #fff6dd; font-weight: 400; box-shadow: inset 0 0 0 1px rgba(246, 211, 107, .55); }
+.manuscript button.primary:hover:not(:disabled) { background: #31599f; border-color: #16305f; }
+.manuscript .msLearn button, .manuscript button.small.link { background: none; border: 0; padding: 4px 2px; color: var(--red); text-decoration: underline; text-underline-offset: 3px; }
+.manuscript .msLearn button:hover, .manuscript button.small.link:hover:not(:disabled) { background: none; color: #d0402e; }
+.manuscript button:focus-visible, .manuscript input:focus-visible, .manuscript select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.manuscript input:not([type=range]), .manuscript select { background: rgba(255, 251, 236, .7); color: var(--ink); border: 1px solid rgba(90, 55, 20, .5); border-radius: 4px; padding: 5px 9px; }
+.manuscript input::placeholder { color: #7d6242; opacity: 1; }
+.manuscript input[type=range] { width: 100px; padding: 0; accent-color: var(--blue); }
+
+/* where to play: two tabs standing on a rule */
+.msTabs { display: flex; justify-content: center; gap: 6px; margin: 8px 0 16px; border-bottom: 2px solid var(--red); }
+.manuscript .msTabs button { font: 400 18px/1.2 var(--title); padding: 8px 20px 7px; border-radius: 8px 8px 0 0; border-bottom: 0; color: var(--ink-soft); background: rgba(150, 100, 40, .14); }
+.manuscript .msTabs button.on { background: var(--red); border-color: #74190f; color: #fff3d6; }
+
+.msCols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; position: relative; }
+.msCols:not(.one)::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px solid var(--rule); }
+.msCols.one { grid-template-columns: minmax(0, 1fr); margin-bottom: 18px; }
+.manuscript .opts { gap: 11px; margin: 0; }
+.manuscript .optRow { gap: 4px 8px; }
+.manuscript .optLbl { flex: 0 0 100%; font-size: 18px; font-weight: 700; color: var(--ink); min-width: 0; }
+.manuscript .seg { gap: 5px; }
+.manuscript .seg button[disabled]:not(.primary) { opacity: .5; }
+.optTip { flex: 0 0 100%; font-size: 16px; line-height: 1.25; color: var(--ink-soft); }
+.manuscript .seg.howMany button { min-width: 40px; }
+.manuscript .playerInputs { margin-top: 10px; }
+.manuscript .playerInputs select { flex: 0 0 136px; }
+.manuscript .row { margin: 6px 0; }
+/* the players' colours are little shields */
+.manuscript .dot, .manuscript button.dot.pick { position: relative; flex: none; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--ink) !important; clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
+.manuscript .dot::before { content: ""; position: absolute; inset: 2px 2px 3px; background: linear-gradient(90deg, rgba(255, 255, 255, .22) 50%, transparent 50%) var(--pc); clip-path: inherit; }
+.manuscript input.code { width: 110px; text-transform: uppercase; }
+.manuscript input.code::placeholder { text-transform: none; }
+
+.msStart { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 16px; margin: 8px -22px 0; padding: 12px 0 8px;
+  position: sticky; bottom: -10px; z-index: 2; }   /* always in sight, however long the page */
+.msStart::before, .manuscript .footer::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url(textures/ms_parchment.svg);
+  -webkit-mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 3px), transparent); mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 3px), transparent); }
+.manuscript button.seal { font: 400 24px/1.1 var(--title); padding: 11px 30px 12px; background: var(--red); border-color: #6d170e; box-shadow: inset 0 0 0 2px var(--red), inset 0 0 0 3px #f0c75e, 0 3px 8px rgba(70, 30, 5, .4); }
+.manuscript button.seal:hover:not(:disabled) { background: #bb3a2a; border-color: #6d170e; }
+.msFoot { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 24px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.manuscript .msFoot .optLbl { flex: none; font-weight: 400; font-size: 17px; color: var(--ink-soft); }
+
+.manuscript .notice { background: rgba(39, 75, 146, .1); border: 1px solid var(--blue); border-radius: 4px; color: var(--ink) !important; text-align: center; }
+.manuscript .roomCode { background: rgba(255, 251, 236, .7); color: var(--red); border: 1px solid var(--rule); border-radius: 4px; }
+.manuscript .seat { background: rgba(255, 250, 232, .5); border-color: rgba(90, 55, 20, .4); border-radius: 4px; }
+.manuscript .seat .hint { margin: 0 0 0 auto; }
+.manuscript .seat.empty { opacity: .8; }
+.manuscript .seat.empty .hint { margin: 0; }
+.manuscript .footer { position: sticky; bottom: -10px; z-index: 2; margin: 10px -22px 0; padding: 14px 22px 10px; }
+.manuscript .seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.manuscript .seat > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manuscript .vpTag { flex: none; background: none; color: var(--ink-soft); font-size: 16px; font-weight: 400; padding: 0; }
+.manuscript [data-select] { font: 14px ui-monospace, Menlo, Consolas, monospace; min-width: 180px; padding: 9px; }
+
+/* a short window, such as a small laptop */
+@media (min-width: 861px) and (max-height: 860px) {
+  .manuscript { --bw: 44px; padding-top: 8px; }
+  .manuscript h2 { font-size: 44px; }
+  .msH { width: 66px; height: 66px; }
+  .msTitle p { margin-top: 2px; }
+  .msLearn { margin-top: 0; }
+  .msTabs { margin: 4px 0 12px; }
+  .manuscript .opts { gap: 8px; }
+  .msStart { margin-top: 2px; }
+  .manuscript button.seal { padding: 8px 28px 9px; }
+  .msFoot { margin-top: 0; padding-top: 6px; }
+}
+@media (max-width: 860px) {
+  .manuscript { --bw: 30px; padding: 8px 8px 6px; }
+  .manuscript h2 { font-size: 42px; }
+  .manuscript h2.msPlain { font-size: 24px; flex-wrap: wrap; }
+  .msH { width: 66px; height: 66px; }
+  .msTitle p { font-size: 17px; }
+  .msStart { margin-left: -8px; margin-right: -8px; bottom: -6px; }
+  .manuscript .footer { margin: 8px -8px 0; padding: 14px 8px 8px; bottom: -6px; }
+  .manuscript .msTabs button { font-size: 16px; padding: 8px 12px 7px; }
+}
+@media (max-width: 700px) {
+  .msCols { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .msCols:not(.one)::before { display: none; }
+  .manuscript button.small { padding: 6px 9px; }
+  .manuscript button.small.link { padding: 6px 2px; }
+  .manuscript .seg.four { display: grid; grid-template-columns: 1fr 1fr; flex: 1; }
+  .manuscript .playerInputs select { flex-basis: 118px; }
+  .manuscript .seats { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 500px) {   /* a phone on its side */
+  .manuscript { --bw: 22px; }
+  .manuscript h2 { font-size: 34px; }
+  .msH { width: 50px; height: 50px; }
+  .msTitle p { margin-top: 2px; }
+  .msLearn { margin-top: 0; }
+  .msTabs { margin: 2px 0 12px; }
+  .msStart, .manuscript .footer { position: static; }
+  .msStart::before, .manuscript .footer::before { display: none; }
 }
