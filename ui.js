@@ -840,9 +840,9 @@ function menuHtml() {
     <div class="msTabs" role="group" aria-label="Where to play">${[['local', 'On this device'], ['online', 'Online']].map(([v, l]) => `<button class="${v === tab ? 'on' : ''}" aria-pressed="${v === tab}" data-act="menuTab" data-v="${v}">${l}</button>`).join('')}</div>
     ${tab === 'online' ? onlineHtml() : localHtml()}
     <div class="msFoot" role="group" aria-label="Sound and tips">
-      <span class="optRow"><span class="optLbl">Sound</span><button class="small" data-act="music" aria-pressed="${!!Music.on}">${Music.on ? 'On' : 'Off'}</button></span>
-      <label class="optRow"><span class="optLbl">Music</span><input type="range" data-volume min="0" max="1" step="0.05" value="${Music.on ? Music.volume : 0}" aria-label="Music volume"></label>
-      <label class="optRow"><span class="optLbl">Effects</span><input type="range" data-fx min="0" max="1" step="0.05" value="${Music.on ? Music.fxVolume : 0}" aria-label="Sound effects volume"></label>
+      <span class="optRow"><span class="optLbl">Sound</span><button class="small" data-act="music"></button></span>
+      <label class="optRow"><span class="optLbl">Music</span><input type="range" data-volume min="0" max="1" step="0.05" aria-label="Music volume"></label>
+      <label class="optRow"><span class="optLbl">Effects</span><input type="range" data-fx min="0" max="1" step="0.05" aria-label="Sound effects volume"></label>
       <span class="optRow"><span class="optLbl">Tips</span><button class="small" data-act="setTips" data-v="${tips === 'on' ? 'off' : 'on'}" aria-pressed="${tips === 'on'}" title="Short tips the first time something comes up">${tips === 'on' ? 'On' : 'Off'}</button></span>
       ${(S || ui.online) && ui.modal === 'menu' ? `<button class="small back" data-act="closeModal">Back to the ${S ? 'game' : 'room'}</button>` : ''}
     </div></div>`;
@@ -906,6 +906,17 @@ function lobbyHtml() {
     </div></div>`;
 }
 
+// The menu's sound row is filled in here rather than in its HTML: a changed volume would otherwise
+// count as a changed menu, and the next redraw would replace the slider under the player's finger.
+function syncSound() {
+  const row = document.querySelector('.msFoot');
+  if (!row) return;
+  const b = row.querySelector('[data-act=music]');
+  b.textContent = Music.on ? 'On' : 'Off';
+  b.setAttribute('aria-pressed', !!Music.on);
+  row.querySelector('[data-volume]').value = Music.on ? Music.volume : 0;
+  row.querySelector('[data-fx]').value = Music.on ? Music.fxVolume : 0;
+}
 function renderOverlay() {
   const ov = $('overlay');
   let html = '';
@@ -1006,6 +1017,7 @@ function renderOverlay() {
     if (md && top) md.scrollTop = top;
     if (keep >= 0 && key === ui.ovKey) { const el = ov.querySelectorAll('input, select')[keep]; if (el) { el.focus({ preventScroll: true }); if (el.type === 'text') el.setSelectionRange(el.value.length, el.value.length); } }
   }
+  syncSound();
   ui.ovKey = key;
   ov.classList.toggle('hidden', !html);
 }
@@ -1704,8 +1716,8 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.name !== undefined) ui.names[+t.dataset.name] = t.value;
   if (t.dataset.oname !== undefined) ui.oname = t.value;
-  if (t.dataset.volume !== undefined) { Music.setVolume(t.value); renderTop(); }
-  if (t.dataset.fx !== undefined) { Music.setFxVolume(t.value); renderTop(); }
+  if (t.dataset.volume !== undefined) { Music.setVolume(t.value); renderTop(); syncSound(); }
+  if (t.dataset.fx !== undefined) { Music.setFxVolume(t.value); renderTop(); syncSound(); }
   if (t.dataset.ocode !== undefined) {
     ui.ocode = Net.cleanCode(t.value);
     const b = document.querySelector('[data-act=joinRoom]');

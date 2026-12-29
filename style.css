@@ -633,6 +633,7 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
   .buySec .piece > .cost { display: flex; align-self: start; font-size: 9.5px; letter-spacing: -1.5px; min-height: 0; overflow: hidden; max-width: 100%; white-space: nowrap; }
   .buySec .piece > .cost .cost { display: inline; }
   .musicBtn { display: none; }   /* sound is in the menu */
+  .msFoot input[type=range] { height: 32px; }   /* easier to catch with a finger */
   .chip { padding: 2px 6px 2px 5px; gap: 4px; }
   .chip .vp { padding: 1px 6px; }
   .chip.active .nm { max-width: 70px; }
@@ -706,7 +707,7 @@ button.dot.pick, button.dot.pick:hover { background: var(--pc) !important; }
 .manuscript button:focus-visible, .manuscript input:focus-visible, .manuscript select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .manuscript input:not([type=range]), .manuscript select { background: rgba(255, 251, 236, .7); color: var(--ink); border: 1px solid rgba(90, 55, 20, .5); border-radius: 4px; padding: 5px 9px; }
 .manuscript input::placeholder { color: #7d6242; opacity: 1; }
-.manuscript input[type=range] { width: 100px; accent-color: var(--blue); }
+.manuscript input[type=range] { width: 100px; padding: 0; accent-color: var(--blue); }
 
 /* where to play: two tabs standing on a rule */
 .msTabs { display: flex; justify-content: center; gap: 6px; margin: 8px 0 16px; border-bottom: 2px solid var(--red); }
