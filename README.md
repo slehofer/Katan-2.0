@@ -70,13 +70,13 @@ The game saves itself in the browser, so you can close it and pick up again with
 ## Files
 
 - `index.html`: page layout
-- `style.css`: styling: the whole game as one illuminated manuscript, ink and gold on parchment
+- `style.css`: styling: quiet dark walnut panels with a thin gold line; only the cards and icons are colourful
 - `icons.js`: the painted icons (resources, cards, pieces, seasons, buttons) as SVG. The texts in the code still write emoji; `pict()` turns those into icons as they go on the page
 - `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state, building between turns and custom islands
 - `bot.js`: the computer players: where to settle, what to build next, when to trade, where to put the Bandit
 - `board3d.js`: the 3D table, island and pieces (three.js), and the dice: a small physics simulation throws them across the table, and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start; island themes, seasonal colours and snow, rain, snowfall, fog and storms with lightning
 - `ui.js`: screen layout (player strip, left panel, bottom bar, points counter, side drawer, tile card), dialogs, drag and drop, input and online rooms, running the computer players, the map editor, the tutorial coach and tips
-- `tools/manuscript.py`: draws the manuscript art (`textures/ms_*.svg`): the vine border of the dialogs, the slim ruled frame of the panels, the illuminated H, the parchment. The fonts, [Uncial Antiqua](https://fontsource.org/fonts/uncial-antiqua) and [Almendra](https://fontsource.org/fonts/almendra) (Open Font License), load from jsDelivr
+- `tools/manuscript.py`: draws the illuminated H of the title (`textures/ms_initial.svg`). The fonts, [Uncial Antiqua](https://fontsource.org/fonts/uncial-antiqua) and [Almendra](https://fontsource.org/fonts/almendra) (Open Font License), load from jsDelivr
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
 - `music.js`: plays the background music in a shuffled order, and makes the soft sound effects and the rain, wind and thunder for the weather live in the browser; the bell in the top bar mutes all sound, the menu has separate Music and Effects volumes

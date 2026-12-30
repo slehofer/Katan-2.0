@@ -1,14 +1,15 @@
 'use strict';
 // Hexhold — the painted icons: little pictures as a scribe would put them in a margin, in flat
 // facets with an ink outline, like the start panel's corners (tools/manuscript.py). Every icon is
-// 64 x 64, written into one hidden sprite and used by name: icon('wool').
+// 64 x 64, written into one hidden sprite and used by name: icon('wool'). The outline takes its
+// colour from --io in style.css: dark ink on the cards, a soft tan on the dark panels.
 //
 // The rules and texts still write emoji (they also travel in saved games, the log and online
 // rooms). pict() turns those into icons just before HTML goes on the page, and into plain words
 // inside attributes such as tooltips.
 
 const { icon, pict } = (() => {
-  const INK = '#3a2412', GOLD = '#dba52a', GOLD_HI = '#f8dc7c', GOLD_LO = '#a8741a';
+  const INK = 'var(--io)', GOLD = '#dba52a', GOLD_HI = '#f8dc7c', GOLD_LO = '#a8741a';
   const RED = '#c2402f', RED_LO = '#8f2a20', BLUE = '#3a66b8', BLUE_LO = '#1f3b78';
   const GREEN = '#6d9a45', GREEN_LO = '#466d2e', CREAM = '#fbf1d8', CREAM_LO = '#ddcba0';
   const STEEL = '#d3d9de', STEEL_LO = '#8b949d', WOOD = '#a86f3d', WOOD_LO = '#74461f';
