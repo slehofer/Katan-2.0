@@ -69,7 +69,7 @@ The game saves itself in the browser, so you can close it and pick up again with
 
 ## Files
 
-- `index.html`: page layout
+- `index.html`: page layout. Raise the `?v=` number of the files it loads with every update, so that browsers fetch the new ones
 - `style.css`: styling: quiet dark walnut panels with a thin gold line; only the cards and icons are colourful
 - `icons.js`: the painted icons (resources, cards, pieces, seasons, buttons) as SVG. The texts in the code still write emoji; `pict()` turns those into icons as they go on the page
 - `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state, building between turns and custom islands
