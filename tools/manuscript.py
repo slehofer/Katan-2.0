@@ -1,11 +1,13 @@
-"""Draws the start panel's manuscript art as SVG, in flat facets like the tiles.
+"""Draws the panels' manuscript art as SVG, in flat facets like the tiles.
 
     python3 tools/manuscript.py        (no packages needed)
 
 textures/ms_border.svg   vine border, cut into nine by CSS border-image: 80 px corners with a
                          miniature each (forest, sheep, wheat, mountains), 320 px edges that repeat
+textures/ms_rule.svg     the slim ruled frame of the panels in a game: 14 px corners, 60 px edges
 textures/ms_initial.svg  the illuminated H of the title
-textures/ms_parchment.svg  mottled parchment, tiles in both directions
+textures/ms_parchment.svg  mottled parchment, tiles in both directions. The page uses ms_parchment.webp, this
+                         drawn at 1024 x 1024 in a browser: its noise is too slow to repaint live
 """
 import math, os, random
 
@@ -149,6 +151,18 @@ def border():
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">{out}</svg>'
 
 
+def rule():
+    """The gold bar of the big border on its own, with a jewelled boss in each corner."""
+    bar = f'<rect x="0" y="1" width="60" height="8" fill="{GOLD}"/><rect x="0" y="1" width="60" height="2.2" fill="{GOLD_HI}"/>'
+    bar += f'<rect x="6" y="3.6" width="18" height="3.4" fill="{RED}"/><rect x="36" y="3.6" width="18" height="3.4" fill="{BLUE}"/>'
+    bar += line([(0, 1), (60, 1)], INK, 1.2) + line([(0, 9), (60, 9)], INK, 1.2)
+    out = ''.join(f'<g transform="{t}">{bar}</g>' for t in ('translate(14 0)', 'translate(88 14) rotate(90)', 'translate(74 88) rotate(180)', 'translate(0 74) rotate(-90)'))
+    for (x, y), c in zip(((0, 0), (74, 0), (74, 74), (0, 74)), (RED, BLUE, RED, BLUE)):
+        out += f'<g transform="translate({x} {y})"><rect x="1" y="1" width="12" height="12" fill="{GOLD}" stroke="{INK}" stroke-width="1.2"/>' + poly([(1.6, 1.6), (12.4, 1.6), (1.6, 12.4)], GOLD_HI)
+        out += poly([(7, 2.8), (11.2, 7), (7, 11.2), (2.8, 7)], c, f'stroke="{INK}" stroke-width=".9"') + '</g>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="88" height="88" viewBox="0 0 88 88">{out}</svg>'
+
+
 def initial():
     """A gold H on quartered blue and red, white vine work, a tower between its legs."""
     edge = f'stroke="{INK}" stroke-width="1.6" stroke-linejoin="round"'
@@ -192,7 +206,7 @@ def parchment():
 <rect width="512" height="512" fill="#f0e0ba"/><rect width="512" height="512" filter="url(#a)"/><rect width="512" height="512" filter="url(#b)" opacity=".55"/></svg>'''
 
 
-for name, art in (('ms_border', border()), ('ms_initial', initial()), ('ms_parchment', parchment())):
+for name, art in (('ms_border', border()), ('ms_rule', rule()), ('ms_initial', initial()), ('ms_parchment', parchment())):
     with open(os.path.join(OUT, name + '.svg'), 'w') as f:
         f.write(art)
     print(name + '.svg', len(art) // 1024, 'KB')

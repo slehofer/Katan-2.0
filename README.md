@@ -4,11 +4,11 @@ An island-settling board game for **2–6 players**, either together on one PC o
 
 The island is a real 3D model on a wooden table: raised tiles with forests, hills, pastures, fields, mountains and a desert, a framed sea with harbour docks, and two dice that you throw onto the table beside the board, where they tumble, bounce off the frame and come to rest. You can turn the map by dragging it and zoom with the mouse wheel.
 
-**The screen:** the **left panel** has the dice (🎲 Roll dice, or the Space bar), what you can buy (click or drag a row to build it) and trading. The **bottom bar** shows your cards, all the same size: your resources, your development cards (glowing when you can play one: click it), the pieces and the development card you can buy, and **End turn** (or the Bandit to move after a 7). On the **right** a large counter shows your points, with everyone else's below it. On a phone the bar holds everything and the points sit at the top right.
+**The screen:** the **left panel** has the dice (Roll dice, or the Space bar), what you can buy (click or drag a row to build it) and trading. The **bottom bar** shows your cards, all the same size: your resources, your development cards (glowing when you can play one: click it), the pieces and the development card you can buy, and **End turn** (or the Bandit to move after a 7). On the **right** a large counter shows your points, with everyone else's below it. On a phone the bar holds everything and the points sit at the top right.
 
 **Play in your browser:** https://slehofer.github.io/Katan-2.0/
 
-**New to the game?** Press **Learn to play** in the menu: a guided first game against one easy computer player, with a coach card that says what to do at every step. In other games, short 💡 tips show the first time something comes up (switch them off in the menu).
+**New to the game?** Press **Learn to play** in the menu: a guided first game against one easy computer player, with a coach card that says what to do at every step. In other games, short tips show the first time something comes up (switch them off in the menu).
 
 ## Options
 
@@ -22,13 +22,13 @@ When starting a game (in the menu, or in the room lobby for the host of an onlin
 
 ## Online play
 
-In the menu, choose **Online**, enter your name and press **Create a room**. Send the link (or the 5-letter code) to your friends; they enter their name and press **Join**. When everyone is in, the host presses **Start game**. Each device shows only its own hand, and you can only act on your own turn. Trade offers go to the other player's device, and after a 7 everyone with too many cards returns them at the same time. Closing or reloading the page is fine: open the link again and you get your seat back. The host can fill empty seats with **🤖 computer players** (*Add a computer* in the lobby); the host's device plays their moves, so keep it open.
+In the menu, choose **Online**, enter your name and press **Create a room**. Send the link (or the 5-letter code) to your friends; they enter their name and press **Join**. When everyone is in, the host presses **Start game**. Each device shows only its own hand, and you can only act on your own turn. Trade offers go to the other player's device, and after a 7 everyone with too many cards returns them at the same time. Closing or reloading the page is fine: open the link again and you get your seat back. The host can fill empty seats with **computer players** (*Add a computer* in the lobby); the host's device plays their moves, so keep it open.
 
 Online play runs on a free [Firebase](https://firebase.google.com) Realtime Database. Its settings go in `config.js`; without them the game only offers play on one PC. For testing without Firebase, open the page with `?net=local`: then every tab of the same browser is a separate player.
 
 ## Map editor
 
-In the menu, press **Edit…** next to *Map*. Pick the normal (19 tiles) or big island (30 tiles), choose a terrain or a number on the right and click tiles on the map. **🎲 Random island** starts over, **🔀 Shuffle numbers** keeps the tiles and places the numbers again with the red ones apart. Warnings show red numbers that touch, equal numbers side by side and a resource nobody can produce; every land tile needs a number before you can save. One island of each size is kept in your browser, and *My own* uses it (online too, when you host). Without a Desert, the Bandit starts on the tile that produces least.
+In the menu, press **Edit…** next to *Map*. Pick the normal (19 tiles) or big island (30 tiles), choose a terrain or a number on the right and click tiles on the map. **Random island** starts over, **Shuffle numbers** keeps the tiles and places the numbers again with the red ones apart. Warnings show red numbers that touch, equal numbers side by side and a resource nobody can produce; every land tile needs a number before you can save. One island of each size is kept in your browser, and *My own* uses it (online too, when you host). Without a Desert, the Bandit starts on the tile that produces least.
 
 ## Play locally
 
@@ -70,13 +70,14 @@ The game saves itself in the browser, so you can close it and pick up again with
 ## Files
 
 - `index.html`: page layout
-- `style.css`: styling
+- `style.css`: styling: the whole game as one illuminated manuscript, ink and gold on parchment
+- `icons.js`: the painted icons (resources, cards, pieces, seasons, buttons) as SVG. The texts in the code still write emoji; `pict()` turns those into icons as they go on the page
 - `rules.js`: the two board layouts, map making (random and fair), seasons and weather, the rules and the game state, building between turns and custom islands
 - `bot.js`: the computer players: where to settle, what to build next, when to trade, where to put the Bandit
 - `board3d.js`: the 3D table, island and pieces (three.js), and the dice: a small physics simulation throws them across the table, and the living world: surf, swaying trees, cloud shadows, gulls, boats, chimney smoke, pieces dropping in, the fly-over at the start; island themes, seasonal colours and snow, rain, snowfall, fog and storms with lightning
 - `ui.js`: screen layout (player strip, left panel, bottom bar, points counter, side drawer, tile card), dialogs, drag and drop, input and online rooms, running the computer players, the map editor, the tutorial coach and tips
-- `tools/manuscript.py`: draws the start panel's manuscript art (`textures/ms_*.svg`): vine border, illuminated H, parchment. The fonts, [Uncial Antiqua](https://fontsource.org/fonts/uncial-antiqua) and [Almendra](https://fontsource.org/fonts/almendra) (Open Font License), load from jsDelivr
+- `tools/manuscript.py`: draws the manuscript art (`textures/ms_*.svg`): the vine border of the dialogs, the slim ruled frame of the panels, the illuminated H, the parchment. The fonts, [Uncial Antiqua](https://fontsource.org/fonts/uncial-antiqua) and [Almendra](https://fontsource.org/fonts/almendra) (Open Font License), load from jsDelivr
 - `net.js`: online rooms (Firebase, or a local stand-in for testing)
 - `config.js`: the Firebase settings for online play
-- `music.js`: plays the background music in a shuffled order, and makes the soft sound effects and the rain, wind and thunder for the weather live in the browser; 🔊 in the top bar mutes all sound, the menu has separate Music and Effects volumes
+- `music.js`: plays the background music in a shuffled order, and makes the soft sound effects and the rain, wind and thunder for the weather live in the browser; the bell in the top bar mutes all sound, the menu has separate Music and Effects volumes
 - `music/`: the background music: *The Bard's Tale*, *Minstrel Dance*, *The Old Tower Inn* and *King's Feast* by [RandomMind](https://opengameart.org/users/randommind), from OpenGameArt, CC0 (free to use; credit appreciated)
